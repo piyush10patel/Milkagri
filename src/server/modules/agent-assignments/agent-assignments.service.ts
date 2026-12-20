@@ -53,6 +53,17 @@ export async function assignCustomer(input: AssignCustomerInput) {
 // ---------------------------------------------------------------------------
 // Get all assignments for an agent (Req 1.5)
 // ---------------------------------------------------------------------------
+/**
+ * Cheap existence check for whether an agent has any customer assigned to
+ * them for payment pickup — drives nav/page visibility for the "pickup
+ * agent" side of the delivery_agent role, same spirit as
+ * getAgentRouteAssignmentSummary in the milk-collections module.
+ */
+export async function hasPickupAssignment(agentId: string): Promise<boolean> {
+  const count = await prisma.customerAgentAssignment.count({ where: { agentId } });
+  return count > 0;
+}
+
 export async function getAssignmentsByAgent(agentId: string) {
   const agent = await prisma.user.findUnique({ where: { id: agentId } });
   if (!agent) {

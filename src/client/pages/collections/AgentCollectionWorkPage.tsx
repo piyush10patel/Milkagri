@@ -137,7 +137,7 @@ export default function AgentCollectionWorkPage() {
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
       <PageHeader
-        title="My Collection Work"
+        title="My Pickup Work"
         description={`${activeRoute?.name ?? 'No route'} — ${date}`}
         actions={
           <input

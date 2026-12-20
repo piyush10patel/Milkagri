@@ -280,7 +280,7 @@ export default function AgentsManagementPage() {
       <div>
         <h1 className="text-xl font-semibold text-gray-900">Agents Management</h1>
         <p className="mt-1 text-sm text-gray-500">
-          Manage payment collection, delivery routes, collection routes, and village assignment in one place.
+          Manage pickup agent assignment (payment collection from customers), delivery routes, milk collection routes, and village assignment in one place.
         </p>
       </div>
 
@@ -288,7 +288,8 @@ export default function AgentsManagementPage() {
       {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
-        <h2 className="text-sm font-semibold text-gray-900">Payment Collection Agent</h2>
+        <h2 className="text-sm font-semibold text-gray-900">Pickup Agent</h2>
+        <p className="mt-0.5 text-xs text-gray-500">Assign a customer to an agent responsible for collecting payment from them and handing it to admin.</p>
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm">
             <option value="">Select customer</option>
@@ -297,7 +298,7 @@ export default function AgentsManagementPage() {
             ))}
           </select>
           <select value={paymentAgentId} onChange={(e) => setPaymentAgentId(e.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm">
-            <option value="">Select collection agent</option>
+            <option value="">Select pickup agent</option>
             {agents.map((agent) => (
               <option key={agent.id} value={agent.id}>{agent.name}</option>
             ))}
@@ -391,7 +392,7 @@ export default function AgentsManagementPage() {
       </section>
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
-        <h2 className="text-sm font-semibold text-gray-900">Collection Route + Village Assignment</h2>
+        <h2 className="text-sm font-semibold text-gray-900">Milk Collection Route + Village Assignment</h2>
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           <select
             value={collectionRouteId}
@@ -482,7 +483,7 @@ export default function AgentsManagementPage() {
 
       {routeStopsData && (
         <section className="rounded-lg border border-gray-200 bg-white p-4">
-          <h2 className="text-sm font-semibold text-gray-900">Current Collection Route Mapping</h2>
+          <h2 className="text-sm font-semibold text-gray-900">Current Milk Collection Route Mapping</h2>
           <p className="mt-1 text-xs text-gray-500">
             {routeStopsData.route.name} ({collectionSession})
           </p>

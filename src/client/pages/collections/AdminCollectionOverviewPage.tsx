@@ -93,7 +93,7 @@ export default function AdminCollectionOverviewPage() {
 
   return (
     <div>
-      <h1 className="text-xl font-semibold text-gray-900 mb-4">Collection Overview</h1>
+      <h1 className="text-xl font-semibold text-gray-900 mb-4">Pickup Overview</h1>
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-2 mb-4">

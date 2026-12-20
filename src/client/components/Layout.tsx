@@ -7,6 +7,7 @@ import { usePageTitle } from '@/hooks/usePageTitle';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { startSyncEngine } from '@/lib/slips/syncEngine';
+import { canAccessFeature, type AgentAssignmentType } from '@/lib/accessControl';
 import {
   LayoutDashboard,
   Users,
@@ -49,7 +50,7 @@ interface NavItem {
   // *this specific agent* is actually assigned to a route of that type,
   // rather than every delivery_agent seeing it regardless of assignment.
   // Every other role keeps using `permission` alone, as before.
-  requiresAgentAssignment?: 'delivery' | 'collection';
+  requiresAgentAssignment?: AgentAssignmentType;
   icon: React.ReactNode;
 }
 
@@ -83,33 +84,20 @@ const FIELD_NAV_ITEMS: NavItem[] = [
   { label: 'Slip Ingestion', to: '/slips/ingest', requiresAgentAssignment: 'collection', icon: <ScanLine className="h-4 w-4" /> },
 ];
 
-const COLLECTION_NAV_ITEMS: NavItem[] = [
+// "Pickup" here means collecting payment from customers — a different job
+// from milk collection (villages/farmers, above). Named this way in the UI
+// specifically to not collide with "Milk Collection" / "Collection Routes".
+const PICKUP_NAV_ITEMS: NavItem[] = [
   { label: 'Agents Management', to: '/collections/agents-management', permission: 'agent_assignments', icon: <UserCheck className="h-4 w-4" /> },
-  { label: 'Collection Overview', to: '/collections/overview', permission: 'collections_overview', icon: <DollarSign className="h-4 w-4" /> },
+  { label: 'Pickup Overview', to: '/collections/overview', permission: 'collections_overview', icon: <DollarSign className="h-4 w-4" /> },
   { label: 'Remittances', to: '/collections/remittances', permission: 'remittances', icon: <RefreshCw className="h-4 w-4" /> },
   { label: 'Agent Balances', to: '/collections/balances', permission: 'agent_balances', icon: <BookOpen className="h-4 w-4" /> },
-  { label: 'My Collections', to: '/collections/dashboard', permission: 'agent_collections_dashboard', icon: <ClipboardCheck className="h-4 w-4" /> },
-  { label: 'My Collection Work', to: '/collections/my-work', permission: 'agent_collections_dashboard', icon: <Milk className="h-4 w-4" /> },
+  { label: 'My Pickups', to: '/collections/dashboard', permission: 'agent_collections_dashboard', requiresAgentAssignment: 'pickup', icon: <ClipboardCheck className="h-4 w-4" /> },
+  { label: 'My Pickup Work', to: '/collections/my-work', permission: 'agent_collections_dashboard', requiresAgentAssignment: 'pickup', icon: <Milk className="h-4 w-4" /> },
 ];
 
 function getVisibleItems(items: NavItem[], permissions: Set<string>, isSuperAdmin: boolean, user: User) {
-  return items.filter((item) => {
-    // For a delivery_agent, an item tagged with requiresAgentAssignment is
-    // governed ENTIRELY by that agent's real route assignment — not by the
-    // permission matrix, which delivery_agent accounts are never granted
-    // org-wide permissions like `milk_collection` under by design. Every
-    // other role keeps using `permission` alone, exactly as before.
-    if (item.requiresAgentAssignment && user.role === 'delivery_agent') {
-      const assignments = user.assignments;
-      return item.requiresAgentAssignment === 'delivery'
-        ? !!assignments?.hasDeliveryAssignment
-        : !!assignments?.hasCollectionAssignment;
-    }
-
-    if (item.permission && !isSuperAdmin && !permissions.has(item.permission)) return false;
-
-    return true;
-  });
+  return items.filter((item) => canAccessFeature(user, permissions, isSuperAdmin, item));
 }
 
 function NotificationBell({ enabled }: { enabled: boolean }) {
@@ -192,7 +180,7 @@ export default function Layout() {
   const isSuperAdmin = user.role === 'super_admin';
   const canViewNotifications = isSuperAdmin || permissions.has('notifications');
   const items = getVisibleItems(NAV_ITEMS, permissions, isSuperAdmin, user);
-  const collectionItems = getVisibleItems(COLLECTION_NAV_ITEMS, permissions, isSuperAdmin, user);
+  const pickupItems = getVisibleItems(PICKUP_NAV_ITEMS, permissions, isSuperAdmin, user);
   const fieldItems = user.role === 'delivery_agent' ? getVisibleItems(FIELD_NAV_ITEMS, permissions, isSuperAdmin, user) : [];
 
   return (
@@ -233,10 +221,10 @@ export default function Layout() {
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto py-2 scrollbar-thin" aria-label="Main navigation">
           <SidebarNav items={items} />
-          {collectionItems.length > 0 && (
+          {pickupItems.length > 0 && (
             <>
               <div className="mx-4 my-1 border-t border-neutral-100" />
-              <SidebarNav items={collectionItems} label="Collections" />
+              <SidebarNav items={pickupItems} label="Pickup" />
             </>
           )}
           {fieldItems.length > 0 && (

@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthContext, useAuthProvider, useAuth } from '@/hooks/useAuth';
+import { hasAgentAssignment, type AgentAssignmentType } from '@/lib/accessControl';
 import Layout from '@/components/Layout';
 import { ToastProvider } from '@/components/ui/toast';
 const LoginPage = React.lazy(() => import('@/pages/LoginPage'));
@@ -88,11 +89,10 @@ function RequireRole({ role, children }: { role: string; children: React.ReactEl
  * deep-link straight to a collection-only page (or vice versa) even
  * though the matching nav item is hidden for them (see Layout.tsx).
  */
-function RequireAgentAssignment({ type, children }: { type: 'delivery' | 'collection'; children: React.ReactElement }) {
+function RequireAgentAssignment({ type, children }: { type: AgentAssignmentType; children: React.ReactElement }) {
   const { user } = useAuth();
   if (user?.role !== 'delivery_agent') return children;
-  const hasAssignment = type === 'delivery' ? user.assignments?.hasDeliveryAssignment : user.assignments?.hasCollectionAssignment;
-  if (!hasAssignment) return <Navigate to="/" replace />;
+  if (!hasAgentAssignment(user, type)) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -176,8 +176,8 @@ export default function App() {
           <Route path="collections/assignments" element={<Navigate to="/collections/agents-management" replace />} />
           <Route path="collections/remittances" element={<AgentRemittancePage />} />
           <Route path="collections/balances" element={<AgentBalancesPage />} />
-          <Route path="collections/dashboard" element={<AgentCollectionDashboardPage />} />
-          <Route path="collections/my-work" element={<AgentCollectionWorkPage />} />
+          <Route path="collections/dashboard" element={<RequireAgentAssignment type="pickup"><AgentCollectionDashboardPage /></RequireAgentAssignment>} />
+          <Route path="collections/my-work" element={<RequireAgentAssignment type="pickup"><AgentCollectionWorkPage /></RequireAgentAssignment>} />
           <Route path="collections/agents-management" element={<AgentsManagementPage />} />
           <Route path="slips/ingest" element={<RequireRole role="delivery_agent"><RequireAgentAssignment type="collection"><SlipIngestPage /></RequireAgentAssignment></RequireRole>} />
           <Route path="*" element={<Navigate to="/" replace />} />

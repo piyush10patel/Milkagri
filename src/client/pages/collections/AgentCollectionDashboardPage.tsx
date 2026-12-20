@@ -112,7 +112,7 @@ export default function AgentCollectionDashboardPage() {
 
   return (
     <div>
-      <h1 className="text-xl font-semibold text-gray-900 mb-4">My Collections</h1>
+      <h1 className="text-xl font-semibold text-gray-900 mb-4">My Pickups</h1>
 
       {isLoading && <p className="text-sm text-gray-500" aria-live="polite">Loading…</p>}
 

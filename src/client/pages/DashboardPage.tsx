@@ -1,6 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
+import { usePermissions } from '@/hooks/usePermissions';
+import { canAccessFeature } from '@/lib/accessControl';
 import { Link } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
@@ -70,6 +72,8 @@ interface AgentCollectionDashboardResponse {
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const { permissions } = usePermissions();
+  const isSuperAdmin = user?.role === 'super_admin';
   const now = new Date();
   const pad2 = (value: number) => String(value).padStart(2, '0');
   const today = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
@@ -125,6 +129,15 @@ export default function DashboardPage() {
   const activeCustomers = customerData?.pagination?.total ?? 0;
 
   const isLoading = false; // hero zero
+
+  const quickActionsVisible = user
+    ? [
+        { to: '/orders', permission: 'orders', label: 'Orders', icon: <ClipboardList className="h-3.5 w-3.5" /> },
+        { to: '/deliveries', permission: 'deliveries', requiresAgentAssignment: 'delivery' as const, label: 'Deliveries', icon: <Truck className="h-3.5 w-3.5" /> },
+        { to: '/billing', permission: 'billing', label: 'Billing', icon: <IndianRupee className="h-3.5 w-3.5" /> },
+        { to: '/reports', permission: 'reports', label: 'Reports', icon: <BarChart3 className="h-3.5 w-3.5" /> },
+      ].filter((action) => canAccessFeature(user, permissions, isSuperAdmin, action))
+    : [];
 
   return (
     <div className="space-y-6">
@@ -192,45 +205,33 @@ export default function DashboardPage() {
           </Card>
         )}
 
-        {/* Quick Actions */}
-        <Card hover>
-          <CardContent>
-            <div className="flex items-start gap-4">
-              <div className="rounded-xl bg-success-50 p-3">
-                <Activity className="h-6 w-6 text-success-600" />
-              </div>
-              <div className="flex-1">
-                <p className="text-sm font-semibold text-neutral-900 mb-3">Quick Actions</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <Link to="/orders">
-                    <Button variant="secondary" size="sm" className="w-full">
-                      <ClipboardList className="h-3.5 w-3.5" />
-                      Orders
-                    </Button>
-                  </Link>
-                  <Link to="/deliveries">
-                    <Button variant="secondary" size="sm" className="w-full">
-                      <Truck className="h-3.5 w-3.5" />
-                      Deliveries
-                    </Button>
-                  </Link>
-                  <Link to="/billing">
-                    <Button variant="secondary" size="sm" className="w-full">
-                      <IndianRupee className="h-3.5 w-3.5" />
-                      Billing
-                    </Button>
-                  </Link>
-                  <Link to="/reports">
-                    <Button variant="secondary" size="sm" className="w-full">
-                      <BarChart3 className="h-3.5 w-3.5" />
-                      Reports
-                    </Button>
-                  </Link>
+        {/* Quick Actions — each link only shows if this user can actually
+            access that page; previously these were unconditional and every
+            role saw every link regardless of permission or assignment. */}
+        {user && quickActionsVisible.length > 0 && (
+          <Card hover>
+            <CardContent>
+              <div className="flex items-start gap-4">
+                <div className="rounded-xl bg-success-50 p-3">
+                  <Activity className="h-6 w-6 text-success-600" />
+                </div>
+                <div className="flex-1">
+                  <p className="text-sm font-semibold text-neutral-900 mb-3">Quick Actions</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {quickActionsVisible.map((action) => (
+                      <Link key={action.to} to={action.to}>
+                        <Button variant="secondary" size="sm" className="w-full">
+                          {action.icon}
+                          {action.label}
+                        </Button>
+                      </Link>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+        )}
       </div>
 
       {/* Handover Notes for Admin+ */}

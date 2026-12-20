@@ -35,6 +35,7 @@ import {
   assignCustomer,
   getAssignmentsByAgent,
   getAssignmentByCustomer,
+  hasPickupAssignment,
   removeAssignment,
   listAssignments,
 } from './agent-assignments.service.js';
@@ -266,5 +267,20 @@ describe('removeAssignment — error cases', () => {
     await expect(
       removeAssignment('00000000-0000-0000-0000-000000000099'),
     ).rejects.toThrow('Assignment not found');
+  });
+});
+
+describe('hasPickupAssignment', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('is true when the agent has at least one customer assigned for pickup', async () => {
+    mockAssignmentCount.mockResolvedValue(2);
+    await expect(hasPickupAssignment('agent-1')).resolves.toBe(true);
+    expect(mockAssignmentCount).toHaveBeenCalledWith({ where: { agentId: 'agent-1' } });
+  });
+
+  it('is false when the agent has no customers assigned for pickup', async () => {
+    mockAssignmentCount.mockResolvedValue(0);
+    await expect(hasPickupAssignment('agent-1')).resolves.toBe(false);
   });
 });

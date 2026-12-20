@@ -50,11 +50,11 @@ const PERMISSION_LABELS: Record<string, string> = {
   notifications: 'Notifications',
   audit_logs: 'Audit Logs',
   settings: 'Settings',
-  collections_overview: 'Collections Overview',
+  collections_overview: 'Pickup Overview',
   agent_assignments: 'Agents Management',
   remittances: 'Remittances',
   agent_balances: 'Agent Balances',
-  agent_collections_dashboard: 'Agent Collections Dashboard',
+  agent_collections_dashboard: 'Pickup Dashboard',
 };
 
 // ---------------------------------------------------------------------------

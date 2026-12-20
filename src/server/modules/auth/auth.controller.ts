@@ -2,18 +2,30 @@ import type { Request, Response, NextFunction } from 'express';
 import { registerDemoAccount, verifyCredentials, type AuthenticatedUser } from './auth.service.js';
 import { UnauthorizedError } from '../../lib/errors.js';
 import { getAgentRouteAssignmentSummary } from '../milk-collections/milk-collections.service.js';
+import { hasPickupAssignment } from '../agent-assignments/agent-assignments.service.js';
+
+export interface AgentAssignmentSummary {
+  hasDeliveryAssignment: boolean;
+  hasCollectionAssignment: boolean;
+  hasPickupAssignment: boolean;
+}
 
 /**
- * Route-assignment flags are only meaningful for delivery_agent accounts —
+ * These three flags are only meaningful for delivery_agent accounts —
  * every other role's nav/page visibility is governed by the permission
- * matrix instead, not by a personal route assignment.
+ * matrix instead, not by a personal assignment. A single delivery_agent
+ * can be any combination of the three "hats":
+ *  - delivery: assigned a delivery route (customer milk/product delivery)
+ *  - collection: assigned a milk-collection route (farmers/villages)
+ *  - pickup: has customers assigned to them for payment pickup
  */
-async function getAssignmentsForUser(
-  role: string,
-  userId: string,
-): Promise<{ hasDeliveryAssignment: boolean; hasCollectionAssignment: boolean } | null> {
+async function getAssignmentsForUser(role: string, userId: string): Promise<AgentAssignmentSummary | null> {
   if (role !== 'delivery_agent') return null;
-  return getAgentRouteAssignmentSummary(userId);
+  const [routeAssignments, pickup] = await Promise.all([
+    getAgentRouteAssignmentSummary(userId),
+    hasPickupAssignment(userId),
+  ]);
+  return { ...routeAssignments, hasPickupAssignment: pickup };
 }
 
 async function saveUserSession(req: Request, res: Response, next: NextFunction, user: AuthenticatedUser, status = 200) {

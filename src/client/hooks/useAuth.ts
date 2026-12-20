@@ -4,6 +4,7 @@ import { api, type ApiError } from '@/lib/api';
 export interface AgentAssignments {
   hasDeliveryAssignment: boolean;
   hasCollectionAssignment: boolean;
+  hasPickupAssignment: boolean;
 }
 
 export interface User {
