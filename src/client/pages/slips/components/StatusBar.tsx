@@ -73,7 +73,7 @@ export function StatusBar({
           {rosterFarmerCount} farmers cached · {formatSyncedAt(rosterSyncedAt)}
         </Badge>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"

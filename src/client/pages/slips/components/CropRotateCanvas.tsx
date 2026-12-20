@@ -189,7 +189,7 @@ export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateC
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="flex items-center gap-2">
           <Button type="button" size="sm" variant="secondary" onClick={() => setQuickRotation((r) => (r + 270) % 360)}>
             <RotateCcw className="h-3.5 w-3.5" />
@@ -201,7 +201,7 @@ export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateC
           </Button>
         </div>
         <div className="flex items-center gap-2 text-xs text-neutral-500">
-          <span>Deskew</span>
+          <span className="shrink-0">Deskew</span>
           <input
             type="range"
             min={-15}
@@ -209,9 +209,9 @@ export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateC
             step={0.5}
             value={fineRotation}
             onChange={(e) => setFineRotation(Number(e.target.value))}
-            className="w-32"
+            className="w-full sm:w-32"
           />
-          <span className="font-mono w-10 text-right">{fineRotation.toFixed(1)}°</span>
+          <span className="font-mono w-10 shrink-0 text-right">{fineRotation.toFixed(1)}°</span>
         </div>
       </div>
 

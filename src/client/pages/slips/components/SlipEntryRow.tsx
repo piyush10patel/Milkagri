@@ -109,7 +109,7 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
           </button>
         )}
 
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-[1fr_auto_auto_auto] gap-3 items-end">
+        <div className="flex-1 space-y-3 min-w-0">
           <div>
             <label className="block text-xs font-medium text-neutral-500 mb-1">Farmer</label>
             <FarmerCombobox
@@ -121,35 +121,39 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-neutral-500 mb-1">Whole number</label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={wholeText}
-              onChange={(e) => commitWhole(e.target.value)}
-              className={cn(
-                'w-20 rounded-lg border px-2 py-2 text-sm font-mono text-center',
-                'focus:outline-none focus:ring-2 focus:ring-primary-200 focus:border-primary-400',
-                parsedWhole.value === null ? 'border-danger-300 bg-danger-50' : 'border-neutral-300',
-              )}
-              placeholder="०-९"
-            />
-          </div>
+          {/* Flex-wrap rather than a fixed grid — on a narrow screen "Total"
+              drops to its own line instead of squeezing every column. */}
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label className="block text-xs font-medium text-neutral-500 mb-1">Whole number</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={wholeText}
+                onChange={(e) => commitWhole(e.target.value)}
+                className={cn(
+                  'w-20 rounded-lg border px-2 py-2 text-sm font-mono text-center',
+                  'focus:outline-none focus:ring-2 focus:ring-primary-200 focus:border-primary-400',
+                  parsedWhole.value === null ? 'border-danger-300 bg-danger-50' : 'border-neutral-300',
+                )}
+                placeholder="०-९"
+              />
+            </div>
 
-          <div>
-            <label className="block text-xs font-medium text-neutral-500 mb-1">Quarter tally</label>
-            <TallySegmentedControl
-              value={(entry.verified_tally_count ?? (entry.ocr_tally_count as QuarterTally | null)) ?? 0}
-              onChange={commitTally}
-            />
-          </div>
+            <div>
+              <label className="block text-xs font-medium text-neutral-500 mb-1">Quarter tally</label>
+              <TallySegmentedControl
+                value={(entry.verified_tally_count ?? (entry.ocr_tally_count as QuarterTally | null)) ?? 0}
+                onChange={commitTally}
+              />
+            </div>
 
-          <div className="text-right">
-            <label className="block text-xs font-medium text-neutral-500 mb-1">Total</label>
-            <p className="font-mono text-lg font-semibold text-neutral-900 tabular-nums">
-              {total !== null ? total.toFixed(2) : '—'}
-            </p>
+            <div className="ml-auto text-right">
+              <label className="block text-xs font-medium text-neutral-500 mb-1">Total</label>
+              <p className="font-mono text-lg font-semibold text-neutral-900 tabular-nums">
+                {total !== null ? total.toFixed(2) : '—'}
+              </p>
+            </div>
           </div>
         </div>
       </div>

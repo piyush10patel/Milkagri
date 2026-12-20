@@ -185,13 +185,13 @@ export default function AgentsManagementPage() {
   const assignPaymentMutation = useMutation({
     mutationFn: (body: { customerId: string; agentId: string }) => api.post('/api/agent-assignments', body),
     onSuccess: () => {
-      setMessage('Payment collection agent assigned');
+      setMessage('Pickup agent assigned');
       setError('');
       setCustomerId('');
       queryClient.invalidateQueries({ queryKey: ['agents-management-assignments'] });
     },
     onError: (err: any) => {
-      setError(err.message || 'Failed to assign payment collection agent');
+      setError(err.message || 'Failed to assign pickup agent');
       setMessage('');
     },
   });

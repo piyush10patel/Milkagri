@@ -273,10 +273,10 @@ export default function VillageCollectionDetailPage() {
         <CollectionPanel title="Evening Farmer Entries" entries={entries.filter((item) => item.deliverySession === 'evening')} />
       </section>
 
-      {showFarmerModal && <FarmerModal village={village} onClose={() => setShowFarmerModal(false)} onSaved={() => { setShowFarmerModal(false); refresh(); }} />}
+      {showFarmerModal && <FarmerModal village={village} onClose={() => setShowFarmerModal(false)} onSaved={refresh} />}
       {editingFarmer && <FarmerManageModal farmer={editingFarmer} onClose={() => setEditingFarmer(null)} onSaved={() => { setEditingFarmer(null); refresh(); }} />}
-      {collectionFarmer && <CollectionEntryModal village={village} farmer={collectionFarmer} date={date} existingEntries={entries.filter((item) => item.farmerId === collectionFarmer.id)} onClose={() => setCollectionFarmer(null)} onSaved={() => { setCollectionFarmer(null); refresh(); }} />}
-      {showIndividualModal && <VillageIndividualRecordModal village={village} date={date} existingEntries={individualEntries} onClose={() => setShowIndividualModal(false)} onSaved={() => { setShowIndividualModal(false); refresh(); }} />}
+      {collectionFarmer && <CollectionEntryModal village={village} farmer={collectionFarmer} date={date} existingEntries={entries.filter((item) => item.farmerId === collectionFarmer.id)} onClose={() => setCollectionFarmer(null)} onSaved={refresh} />}
+      {showIndividualModal && <VillageIndividualRecordModal village={village} date={date} existingEntries={individualEntries} onClose={() => setShowIndividualModal(false)} onSaved={refresh} />}
       {showIngestAiModal && (
         <IngestAiModal
           villageId={village.id}
@@ -389,6 +389,7 @@ function FarmerModal({
   const [name, setName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [lastAdded, setLastAdded] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -397,6 +398,11 @@ function FarmerModal({
     try {
       await api.post('/api/v1/milk-collections/farmers', { villageId: village.id, name });
       onSaved();
+      // Stay open and clear the field instead of closing — adding farmers
+      // to a village is usually a batch of several in a row, and closing
+      // after every single one forced a reopen-and-reselect for each.
+      setLastAdded(name);
+      setName('');
     } catch (err: any) {
       setError(err.message || 'Failed to add farmer');
     } finally {
@@ -407,11 +413,14 @@ function FarmerModal({
   return (
     <ModalShell title={`Add Farmer to ${village.name}`} onClose={onClose}>
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      {lastAdded && !error && (
+        <p className="mt-3 text-sm text-emerald-600">Added "{lastAdded}". Add another, or close when done.</p>
+      )}
       <form onSubmit={handleSubmit} className="mt-4 space-y-4">
         <Field label="Farmer Name">
-          <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" required />
+          <input value={name} onChange={(e) => { setLastAdded(null); setName(e.target.value); }} className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" required />
         </Field>
-        <ModalActions onClose={onClose} submitting={submitting} submitLabel="Save Farmer" />
+        <ModalActions onClose={onClose} submitting={submitting} submitLabel="Save Farmer" closeLabel={lastAdded ? 'Done' : 'Cancel'} />
       </form>
     </ModalShell>
   );
@@ -510,6 +519,7 @@ function CollectionEntryModal({
   const [eveningNotes, setEveningNotes] = useState(eveningEntry?.notes ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
 
   async function submitEntry(deliverySession: DeliverySession, quantityText: string, notes: string) {
     if (!quantityText.trim()) return;
@@ -523,6 +533,15 @@ function CollectionEntryModal({
     });
   }
 
+  // Editing anything after a successful save clears the "Saved" banner so
+  // it's clear there's a new, not-yet-saved change.
+  function withEdit<T>(setter: (value: T) => void) {
+    return (value: T) => {
+      setSaved(false);
+      setter(value);
+    };
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -530,7 +549,13 @@ function CollectionEntryModal({
     try {
       await submitEntry('morning', morningQuantity, morningNotes);
       await submitEntry('evening', eveningQuantity, eveningNotes);
+      // Refresh the farmer table in the background but keep this modal
+      // open — closing immediately after every single farmer's save forced
+      // a close-and-reopen cycle for each one, which read as the whole
+      // page reloading. The admin/agent now closes explicitly when done,
+      // or keeps adjusting this same farmer's entry.
       onSaved();
+      setSaved(true);
     } catch (err: any) {
       setError(err.message || 'Failed to save collection');
     } finally {
@@ -541,10 +566,13 @@ function CollectionEntryModal({
   return (
     <ModalShell title={`Record Collection for ${farmer.name}`} onClose={onClose}>
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      {saved && !error && (
+        <p className="mt-3 text-sm text-emerald-600">Saved. You can keep adjusting this entry or close when done.</p>
+      )}
       <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-        <ShiftEntryFields label="Morning" quantity={morningQuantity} notes={morningNotes} setQuantity={setMorningQuantity} setNotes={setMorningNotes} />
-        <ShiftEntryFields label="Evening" quantity={eveningQuantity} notes={eveningNotes} setQuantity={setEveningQuantity} setNotes={setEveningNotes} />
-        <ModalActions onClose={onClose} submitting={submitting} submitLabel="Save Collection" />
+        <ShiftEntryFields label="Morning" quantity={morningQuantity} notes={morningNotes} setQuantity={withEdit(setMorningQuantity)} setNotes={withEdit(setMorningNotes)} />
+        <ShiftEntryFields label="Evening" quantity={eveningQuantity} notes={eveningNotes} setQuantity={withEdit(setEveningQuantity)} setNotes={withEdit(setEveningNotes)} />
+        <ModalActions onClose={onClose} submitting={submitting} submitLabel={saved ? 'Save Again' : 'Save Collection'} closeLabel={saved ? 'Done' : 'Cancel'} />
       </form>
     </ModalShell>
   );
@@ -572,6 +600,7 @@ function VillageIndividualRecordModal({
   const [eveningNotes, setEveningNotes] = useState(eveningEntry?.notes ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
 
   async function submitEntry(deliverySession: DeliverySession, quantityText: string, notes: string) {
     if (!quantityText.trim()) return;
@@ -584,6 +613,13 @@ function VillageIndividualRecordModal({
     });
   }
 
+  function withEdit<T>(setter: (value: T) => void) {
+    return (value: T) => {
+      setSaved(false);
+      setter(value);
+    };
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -592,6 +628,7 @@ function VillageIndividualRecordModal({
       await submitEntry('morning', morningQuantity, morningNotes);
       await submitEntry('evening', eveningQuantity, eveningNotes);
       onSaved();
+      setSaved(true);
     } catch (err: any) {
       setError(err.message || 'Failed to save individual record');
     } finally {
@@ -603,10 +640,13 @@ function VillageIndividualRecordModal({
     <ModalShell title={`Record Village Total for ${village.name}`} onClose={onClose}>
       <p className="mt-1 text-sm text-gray-500">Enter final village total for each shift to compare with farmer totals.</p>
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      {saved && !error && (
+        <p className="mt-3 text-sm text-emerald-600">Saved. You can keep adjusting this entry or close when done.</p>
+      )}
       <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-        <ShiftEntryFields label="Morning" quantity={morningQuantity} notes={morningNotes} setQuantity={setMorningQuantity} setNotes={setMorningNotes} />
-        <ShiftEntryFields label="Evening" quantity={eveningQuantity} notes={eveningNotes} setQuantity={setEveningQuantity} setNotes={setEveningNotes} />
-        <ModalActions onClose={onClose} submitting={submitting} submitLabel="Save Records" />
+        <ShiftEntryFields label="Morning" quantity={morningQuantity} notes={morningNotes} setQuantity={withEdit(setMorningQuantity)} setNotes={withEdit(setMorningNotes)} />
+        <ShiftEntryFields label="Evening" quantity={eveningQuantity} notes={eveningNotes} setQuantity={withEdit(setEveningQuantity)} setNotes={withEdit(setEveningNotes)} />
+        <ModalActions onClose={onClose} submitting={submitting} submitLabel={saved ? 'Save Again' : 'Save Records'} closeLabel={saved ? 'Done' : 'Cancel'} />
       </form>
     </ModalShell>
   );
@@ -688,15 +728,17 @@ function ModalActions({
   onClose,
   submitting,
   submitLabel,
+  closeLabel = 'Cancel',
 }: {
   onClose: () => void;
   submitting: boolean;
   submitLabel: string;
+  closeLabel?: string;
 }) {
   return (
     <div className="flex justify-end gap-3">
       <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:text-gray-800">
-        Cancel
+        {closeLabel}
       </button>
       <button type="submit" disabled={submitting} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
         {submitting ? 'Saving...' : submitLabel}

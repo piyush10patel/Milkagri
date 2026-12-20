@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { Camera, ImagePlus, Send, CheckCheck, AlertTriangle } from 'lucide-react';
+import { Camera, ImagePlus, Send, CheckCheck, AlertTriangle, Check } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
@@ -58,6 +58,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   const [entries, setEntries] = useState<SlipEntry[]>([]);
   const [recording, setRecording] = useState(false);
   const [ocrPackMissing, setOcrPackMissing] = useState(false);
+  const [recordedCount, setRecordedCount] = useState(0);
 
   // Stable reference across renders — without this, every row's
   // FarmerCombobox treats "roster" as new on every keystroke anywhere in
@@ -207,7 +208,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       if (isOnline) {
         const result = await syncBatch(batch.id);
         if (result.failedCount === 0) {
-          toast('success', 'Recorded and synced', `${result.syncedCount} farmer entries saved.`);
+          toast('success', 'Recorded and synced', `${result.syncedCount} farmer entries saved. Ready for the next slip.`);
         } else {
           toast('warning', 'Recorded, sync incomplete', `${result.syncedCount} saved, ${result.failedCount} will retry automatically.`);
         }
@@ -216,7 +217,16 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       }
 
       onRecorded();
-      onClose();
+      // Stay open instead of closing — a village visit is usually more than
+      // one printed slip, and the previous behavior forced a full reopen
+      // (re-pick shift, re-capture) for every single slip. Keep `session`
+      // as-is so consecutive slips default to the same shift; reset
+      // everything else so the capture step is ready for the next one.
+      setRecordedCount((n) => n + 1);
+      setBatch(null);
+      setEntries([]);
+      setPendingFile(null);
+      setStep('capture');
     } finally {
       setRecording(false);
     }
@@ -232,6 +242,16 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     <Modal open onClose={onClose} title={`Ingest AI — ${villageName}`} description={date} size="xl">
       {step === 'capture' && (
         <div className="space-y-4">
+          {recordedCount > 0 && (
+            <div className="flex items-center gap-2 rounded-lg border border-success-200 bg-success-50 p-3 text-sm text-success-800">
+              <Check className="h-4 w-4 shrink-0" />
+              <p>
+                {recordedCount} slip{recordedCount === 1 ? '' : 's'} recorded this visit. Scan another, or close this
+                when you're done with {villageName}.
+              </p>
+            </div>
+          )}
+
           <Select
             label="Shift"
             value={session}
@@ -275,6 +295,11 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
               </Button>
               <input type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
             </label>
+            {recordedCount > 0 && (
+              <Button type="button" variant="secondary" onClick={onClose}>
+                Done
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -296,7 +321,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
 
       {step === 'review' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-neutral-600">
               {entries.length} rows extracted · {approvedCount} approved
             </p>
