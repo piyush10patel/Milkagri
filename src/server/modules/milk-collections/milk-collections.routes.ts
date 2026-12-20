@@ -28,7 +28,10 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get('/', authorize('milk_collection'), validate({ query: milkCollectionDateQuerySchema }), controller.listSummary);
+// delivery_agent reaches this to view their own assigned villages (the
+// result is scoped to their assignments in the controller/service) even
+// without the org-wide milk_collection permission.
+router.get('/', authorizeRoleOrPermission('delivery_agent', 'milk_collection'), validate({ query: milkCollectionDateQuerySchema }), controller.listSummary);
 router.get('/agent-dashboard', validate({ query: agentCollectionDashboardQuerySchema }), controller.getAgentDashboard);
 router.get('/routes', authorize('milk_collection'), controller.listCollectionRoutes);
 router.get('/route-stops', authorize('milk_collection'), validate({ query: collectionRouteStopsQuerySchema }), controller.getCollectionRouteStops);

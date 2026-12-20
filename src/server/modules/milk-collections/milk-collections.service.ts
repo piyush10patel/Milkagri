@@ -1062,6 +1062,37 @@ export async function deleteMilkVehicleShiftLoad(id: string) {
   return { id };
 }
 
+/**
+ * Cheap, date-independent existence check for whether an agent is actually
+ * assigned to any delivery route and/or any collection route — the same
+ * criteria getAgentCollectionDashboard below uses, but without pulling in
+ * farmers/entries/etc. Used to drive nav/page visibility so a delivery-only
+ * agent doesn't see collection-only screens (and vice versa), rather than
+ * every delivery_agent seeing everything uniformly regardless of what
+ * they're actually assigned to.
+ */
+export async function getAgentRouteAssignmentSummary(
+  userId: string,
+): Promise<{ hasDeliveryAssignment: boolean; hasCollectionAssignment: boolean }> {
+  const [deliveryCount, collectionCount] = await Promise.all([
+    prisma.route.count({
+      where: { isActive: true, routeType: 'delivery', routeAgents: { some: { userId } } },
+    }),
+    prisma.route.count({
+      where: {
+        isActive: true,
+        routeAgents: { some: { userId } },
+        OR: [{ routeType: 'collection' }, { collectionRouteStops: { some: {} } }],
+      },
+    }),
+  ]);
+
+  return {
+    hasDeliveryAssignment: deliveryCount > 0,
+    hasCollectionAssignment: collectionCount > 0,
+  };
+}
+
 export async function getAgentCollectionDashboard(userId: string, date: string) {
   const [user, deliveryRoutes, rawRoutes, entries, individualCollections] = await Promise.all([
     prisma.user.findUnique({
@@ -1251,9 +1282,15 @@ export async function getAgentCollectionDashboard(userId: string, date: string) 
   };
 }
 
-export async function getMilkCollectionSummary(date: string) {
+/**
+ * @param agentUserId When provided, scopes the result to only the villages
+ * this agent is actually assigned a collection route for — e.g. a
+ * collection-only agent must not see other agents' villages/farmers/
+ * entries. Admin/super_admin calls omit this and see everything, as before.
+ */
+export async function getMilkCollectionSummary(date: string, agentUserId?: string) {
   const targetDate = new Date(date);
-  const [villages, entries, individualCollections, vehicleShiftLoads, villageRouteAssignmentsData] = await Promise.all([
+  const [villages, entries, individualCollections, vehicleShiftLoads, villageRouteAssignmentsData, assignedStops] = await Promise.all([
     prismaAny().village.findMany({
       include: {
         stops: {
@@ -1310,10 +1347,21 @@ export async function getMilkCollectionSummary(date: string) {
       ],
     }),
     getVillageRouteAssignmentsByDate(targetDate),
+    agentUserId
+      ? prisma.milkCollectionRouteStop.findMany({
+          where: { route: { isActive: true, routeAgents: { some: { userId: agentUserId } } } },
+          select: { villageId: true },
+        })
+      : Promise.resolve(null),
   ]);
 
+  const allowedVillageIds = assignedStops ? new Set(assignedStops.map((s) => s.villageId)) : null;
+  const inScope = (villageId: string) => !allowedVillageIds || allowedVillageIds.has(villageId);
+
   const shiftTotals = { morning: 0, evening: 0 };
-  const villagesList = villages as any[];
+  const villagesList = (villages as any[]).filter((v) => inScope(v.id));
+  const scopedEntries = entries.filter((e) => inScope(e.villageId));
+  const scopedIndividualCollections = individualCollections.filter((e) => inScope(e.villageId));
 
   const villageRows = villagesList.map((village: any) => ({
     villageId: village.id,
@@ -1353,7 +1401,7 @@ export async function getMilkCollectionSummary(date: string) {
   const villageRowMap = new Map(villageRows.map((row: any) => [row.villageId, row]));
   const farmerRowMap = new Map(farmerRows.map((row: any) => [row.farmerId, row]));
 
-  for (const entry of entries) {
+  for (const entry of scopedEntries) {
     const quantity = Number(entry.quantity);
 
     const villageRow = villageRowMap.get(entry.villageId);
@@ -1371,7 +1419,7 @@ export async function getMilkCollectionSummary(date: string) {
     }
   }
 
-  for (const entry of individualCollections) {
+  for (const entry of scopedIndividualCollections) {
     const quantity = Number(entry.quantity);
 
     const villageRow = villageRowMap.get(entry.villageId);
@@ -1425,7 +1473,7 @@ export async function getMilkCollectionSummary(date: string) {
       evening: Number(shiftTotals.evening.toFixed(3)),
       total: Number((shiftTotals.morning + shiftTotals.evening).toFixed(3)),
     },
-    villages,
+    villages: villagesList,
     villageRows,
     villageRouteAssignments: villageRows.map((row: any) => ({
       villageId: row.villageId,
@@ -1434,7 +1482,7 @@ export async function getMilkCollectionSummary(date: string) {
       evening: row.eveningRouteName ? { routeName: row.eveningRouteName, agentNames: row.eveningAgentNames } : null,
     })),
     farmerRows,
-    individualCollections: individualCollections.map((entry) => ({
+    individualCollections: scopedIndividualCollections.map((entry) => ({
       id: entry.id,
       villageId: entry.villageId,
       villageName: entry.village.name,
@@ -1453,7 +1501,7 @@ export async function getMilkCollectionSummary(date: string) {
       recordedAt: entry.updatedAt.toISOString(),
       recorder: entry.recorder,
     })),
-    entries: entries.map((entry) => ({
+    entries: scopedEntries.map((entry) => ({
       id: entry.id,
       villageId: entry.villageId,
       villageName: entry.village.name,

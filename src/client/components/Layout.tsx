@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, type User } from '@/hooks/useAuth';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { api } from '@/lib/api';
@@ -45,6 +45,11 @@ interface NavItem {
   label: string;
   to: string;
   permission?: string;
+  // Only checked for delivery_agent accounts — gates this item on whether
+  // *this specific agent* is actually assigned to a route of that type,
+  // rather than every delivery_agent seeing it regardless of assignment.
+  // Every other role keeps using `permission` alone, as before.
+  requiresAgentAssignment?: 'delivery' | 'collection';
   icon: React.ReactNode;
 }
 
@@ -56,9 +61,9 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Subscriptions', to: '/subscriptions', permission: 'subscriptions', icon: <ClipboardList className="h-4 w-4" /> },
   { label: 'Orders', to: '/orders', permission: 'orders', icon: <ClipboardCheck className="h-4 w-4" /> },
   { label: 'Milk Summary', to: '/orders/summary', permission: 'milk_summary', icon: <BarChart3 className="h-4 w-4" /> },
-  { label: 'Milk Collection', to: '/milk-collections', permission: 'milk_collection', icon: <Milk className="h-4 w-4" /> },
+  { label: 'Milk Collection', to: '/milk-collections', permission: 'milk_collection', requiresAgentAssignment: 'collection', icon: <Milk className="h-4 w-4" /> },
   { label: 'Collection Routes', to: '/milk-collections/routes', permission: 'milk_collection', icon: <Navigation className="h-4 w-4" /> },
-  { label: 'Deliveries', to: '/deliveries', permission: 'deliveries', icon: <Truck className="h-4 w-4" /> },
+  { label: 'Deliveries', to: '/deliveries', permission: 'deliveries', requiresAgentAssignment: 'delivery', icon: <Truck className="h-4 w-4" /> },
   { label: 'Routes', to: '/routes', permission: 'routes', icon: <MapPin className="h-4 w-4" /> },
   { label: 'Live GPS', to: '/tracking/live-gps', permission: 'live_gps', icon: <Navigation className="h-4 w-4" /> },
   { label: 'Billing', to: '/billing', permission: 'billing', icon: <Receipt className="h-4 w-4" /> },
@@ -75,7 +80,7 @@ const NAV_ITEMS: NavItem[] = [
 // to the delivery_agent role (see App.tsx RequireRole), so this item would
 // otherwise 404 for anyone else who happened to hold milk_collection.
 const FIELD_NAV_ITEMS: NavItem[] = [
-  { label: 'Slip Ingestion', to: '/slips/ingest', icon: <ScanLine className="h-4 w-4" /> },
+  { label: 'Slip Ingestion', to: '/slips/ingest', requiresAgentAssignment: 'collection', icon: <ScanLine className="h-4 w-4" /> },
 ];
 
 const COLLECTION_NAV_ITEMS: NavItem[] = [
@@ -87,8 +92,24 @@ const COLLECTION_NAV_ITEMS: NavItem[] = [
   { label: 'My Collection Work', to: '/collections/my-work', permission: 'agent_collections_dashboard', icon: <Milk className="h-4 w-4" /> },
 ];
 
-function getVisibleItems(items: NavItem[], permissions: Set<string>, isSuperAdmin: boolean) {
-  return items.filter((item) => !item.permission || isSuperAdmin || permissions.has(item.permission));
+function getVisibleItems(items: NavItem[], permissions: Set<string>, isSuperAdmin: boolean, user: User) {
+  return items.filter((item) => {
+    // For a delivery_agent, an item tagged with requiresAgentAssignment is
+    // governed ENTIRELY by that agent's real route assignment — not by the
+    // permission matrix, which delivery_agent accounts are never granted
+    // org-wide permissions like `milk_collection` under by design. Every
+    // other role keeps using `permission` alone, exactly as before.
+    if (item.requiresAgentAssignment && user.role === 'delivery_agent') {
+      const assignments = user.assignments;
+      return item.requiresAgentAssignment === 'delivery'
+        ? !!assignments?.hasDeliveryAssignment
+        : !!assignments?.hasCollectionAssignment;
+    }
+
+    if (item.permission && !isSuperAdmin && !permissions.has(item.permission)) return false;
+
+    return true;
+  });
 }
 
 function NotificationBell({ enabled }: { enabled: boolean }) {
@@ -170,9 +191,9 @@ export default function Layout() {
 
   const isSuperAdmin = user.role === 'super_admin';
   const canViewNotifications = isSuperAdmin || permissions.has('notifications');
-  const items = getVisibleItems(NAV_ITEMS, permissions, isSuperAdmin);
-  const collectionItems = getVisibleItems(COLLECTION_NAV_ITEMS, permissions, isSuperAdmin);
-  const fieldItems = user.role === 'delivery_agent' ? FIELD_NAV_ITEMS : [];
+  const items = getVisibleItems(NAV_ITEMS, permissions, isSuperAdmin, user);
+  const collectionItems = getVisibleItems(COLLECTION_NAV_ITEMS, permissions, isSuperAdmin, user);
+  const fieldItems = user.role === 'delivery_agent' ? getVisibleItems(FIELD_NAV_ITEMS, permissions, isSuperAdmin, user) : [];
 
   return (
     <div className="min-h-screen bg-neutral-50 flex">

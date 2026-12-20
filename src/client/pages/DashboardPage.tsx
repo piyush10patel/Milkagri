@@ -135,7 +135,10 @@ export default function DashboardPage() {
         />
       </div>
 
-      {user?.role === 'delivery_agent' && (
+      {/* This widget is a milk-collection quick-entry form — showing it to
+          an agent with no collection route assigned would just be an empty,
+          non-functional "No villages scheduled" dropdown. */}
+      {user?.role === 'delivery_agent' && user.assignments?.hasCollectionAssignment && (
         <div className="animate-slide-up">
           <AgentWorkPanel today={today} data={agentDashboardData} />
         </div>

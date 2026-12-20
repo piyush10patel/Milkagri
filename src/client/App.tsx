@@ -81,6 +81,21 @@ function RequireRole({ role, children }: { role: string; children: React.ReactEl
   return children;
 }
 
+/**
+ * Only enforced for delivery_agent accounts — every other role reaches
+ * this page via its own permission grant and isn't scoped by a personal
+ * route assignment. Without this, a delivery-only agent could still
+ * deep-link straight to a collection-only page (or vice versa) even
+ * though the matching nav item is hidden for them (see Layout.tsx).
+ */
+function RequireAgentAssignment({ type, children }: { type: 'delivery' | 'collection'; children: React.ReactElement }) {
+  const { user } = useAuth();
+  if (user?.role !== 'delivery_agent') return children;
+  const hasAssignment = type === 'delivery' ? user.assignments?.hasDeliveryAssignment : user.assignments?.hasCollectionAssignment;
+  if (!hasAssignment) return <Navigate to="/" replace />;
+  return children;
+}
+
 
 declare const __BUILD_TIME__: string;
 
@@ -123,13 +138,13 @@ export default function App() {
           <Route path="subscriptions/:id/edit" element={<SubscriptionFormPage />} />
           <Route path="orders" element={<DailyOperationsPage />} />
           <Route path="orders/summary" element={<OrderMilkSummaryPage />} />
-          <Route path="milk-collections" element={<VillageCollectionsOverviewPage />} />
+          <Route path="milk-collections" element={<RequireAgentAssignment type="collection"><VillageCollectionsOverviewPage /></RequireAgentAssignment>} />
           <Route path="milk-collections/routes" element={<CollectionRoutesPage />} />
           <Route path="milk-collections/farmer-report" element={<FarmerMilkReportPage />} />
           <Route path="milk-collections/totals" element={<TotalCollectionsPage />} />
           <Route path="milk-collections/manage" element={<MilkCollectionPage />} />
-          <Route path="milk-collections/:villageId" element={<VillageCollectionDetailPage />} />
-          <Route path="deliveries" element={<DeliveryManifestPage />} />
+          <Route path="milk-collections/:villageId" element={<RequireAgentAssignment type="collection"><VillageCollectionDetailPage /></RequireAgentAssignment>} />
+          <Route path="deliveries" element={<RequireAgentAssignment type="delivery"><DeliveryManifestPage /></RequireAgentAssignment>} />
           <Route path="routes" element={<RouteListPage />} />
           <Route path="routes/map" element={<RouteMapPage />} />
           <Route path="tracking/live-gps" element={<LiveVehicleTrackingPage />} />
@@ -164,7 +179,7 @@ export default function App() {
           <Route path="collections/dashboard" element={<AgentCollectionDashboardPage />} />
           <Route path="collections/my-work" element={<AgentCollectionWorkPage />} />
           <Route path="collections/agents-management" element={<AgentsManagementPage />} />
-          <Route path="slips/ingest" element={<RequireRole role="delivery_agent"><SlipIngestPage /></RequireRole>} />
+          <Route path="slips/ingest" element={<RequireRole role="delivery_agent"><RequireAgentAssignment type="collection"><SlipIngestPage /></RequireAgentAssignment></RequireRole>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes></Suspense>

@@ -18,12 +18,18 @@ const mockRouteAgentCreateMany = vi.fn();
 const mockRouteStopDeleteMany = vi.fn();
 const mockRouteStopCreate = vi.fn();
 const mockRouteStopFarmerCreateMany = vi.fn();
+const mockMilkVehicleShiftLoadFindMany = vi.fn();
+const mockRouteCount = vi.fn();
 
 vi.mock('../../index.js', () => ({
   prisma: {
     route: {
       findMany: (...args: any[]) => mockRouteFindMany(...args),
       findUnique: (...args: any[]) => mockRouteFindUnique(...args),
+      count: (...args: any[]) => mockRouteCount(...args),
+    },
+    milkVehicleShiftLoad: {
+      findMany: (...args: any[]) => mockMilkVehicleShiftLoadFindMany(...args),
     },
     milkCollection: {
       findMany: (...args: any[]) => mockMilkCollectionFindMany(...args),
@@ -57,6 +63,8 @@ vi.mock('../../index.js', () => ({
 
 import {
   getAgentCollectionDashboard,
+  getAgentRouteAssignmentSummary,
+  getMilkCollectionSummary,
   saveCollectionRouteStops,
   saveMilkCollection,
 } from './milk-collections.service.js';
@@ -66,6 +74,7 @@ beforeEach(() => {
   mockUserFindUnique.mockResolvedValue({ id: 'agent-1', role: 'delivery_agent' });
   mockMilkCollectionFindMany.mockResolvedValue([]);
   mockVillageIndividualCollectionFindMany.mockResolvedValue([]);
+  mockMilkVehicleShiftLoadFindMany.mockResolvedValue([]);
   mockVillageFindMany.mockResolvedValue([]);
   mockRouteStopCreate.mockResolvedValue({ id: 'created-stop-1' });
   mockTransaction.mockImplementation(async (callback: any) => {
@@ -258,5 +267,85 @@ describe('saveMilkCollection', () => {
       }),
     );
     expect(mockMilkCollectionUpsert).toHaveBeenCalled();
+  });
+});
+
+describe('getAgentRouteAssignmentSummary', () => {
+  it('reports both flags true when the agent has both route types assigned', async () => {
+    mockRouteCount.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    const result = await getAgentRouteAssignmentSummary('agent-1');
+    expect(result).toEqual({ hasDeliveryAssignment: true, hasCollectionAssignment: true });
+  });
+
+  it('reports collection-only when the agent has no delivery route', async () => {
+    mockRouteCount.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    const result = await getAgentRouteAssignmentSummary('agent-1');
+    expect(result).toEqual({ hasDeliveryAssignment: false, hasCollectionAssignment: true });
+  });
+
+  it('reports neither when the agent has no route assignments at all', async () => {
+    mockRouteCount.mockResolvedValue(0);
+    const result = await getAgentRouteAssignmentSummary('agent-1');
+    expect(result).toEqual({ hasDeliveryAssignment: false, hasCollectionAssignment: false });
+  });
+});
+
+describe('getMilkCollectionSummary — agent scoping', () => {
+  const village1 = { id: 'village-1', name: 'Rampur', isActive: true, stops: [], farmers: [] };
+  const village2 = { id: 'village-2', name: 'Shivpur', isActive: true, stops: [], farmers: [] };
+
+  function entry(villageId: string, villageName: string) {
+    return {
+      id: `entry-${villageId}`,
+      villageId,
+      farmerId: 'farmer-1',
+      deliverySession: 'morning',
+      quantity: new Prisma.Decimal(5),
+      notes: null,
+      updatedAt: new Date('2026-06-04T00:00:00.000Z'),
+      recorder: { id: 'agent-1', name: 'Ravi' },
+      village: { name: villageName },
+      farmer: { name: 'Asha Farmer' },
+    };
+  }
+
+  it('returns every village unfiltered when no agentUserId is given (admin view)', async () => {
+    mockVillageFindMany.mockResolvedValueOnce([village1, village2]);
+    mockMilkCollectionFindMany.mockResolvedValueOnce([entry('village-1', 'Rampur'), entry('village-2', 'Shivpur')]);
+    mockMilkCollectionRouteStopFindMany.mockResolvedValueOnce([]); // getVillageRouteAssignmentsByDate
+
+    const summary = await getMilkCollectionSummary('2026-06-04');
+
+    expect(summary.villages.map((v: any) => v.id)).toEqual(['village-1', 'village-2']);
+    expect(summary.entries.map((e: any) => e.villageId)).toEqual(['village-1', 'village-2']);
+  });
+
+  it('scopes villages/entries to only the agent-assigned village when agentUserId is given', async () => {
+    mockVillageFindMany.mockResolvedValueOnce([village1, village2]);
+    mockMilkCollectionFindMany.mockResolvedValueOnce([entry('village-1', 'Rampur'), entry('village-2', 'Shivpur')]);
+    mockMilkCollectionRouteStopFindMany
+      .mockResolvedValueOnce([]) // getVillageRouteAssignmentsByDate
+      .mockResolvedValueOnce([{ villageId: 'village-1' }]); // this agent's assigned collection stops
+
+    const summary = await getMilkCollectionSummary('2026-06-04', 'agent-1');
+
+    expect(summary.villages.map((v: any) => v.id)).toEqual(['village-1']);
+    expect(summary.villageRows.map((r: any) => r.villageId)).toEqual(['village-1']);
+    expect(summary.entries.map((e: any) => e.villageId)).toEqual(['village-1']);
+    expect(summary.shiftTotals.morning).toBe(5);
+  });
+
+  it('returns no villages when the agent has no collection route assignment at all', async () => {
+    mockVillageFindMany.mockResolvedValueOnce([village1, village2]);
+    mockMilkCollectionFindMany.mockResolvedValueOnce([entry('village-1', 'Rampur'), entry('village-2', 'Shivpur')]);
+    mockMilkCollectionRouteStopFindMany
+      .mockResolvedValueOnce([]) // getVillageRouteAssignmentsByDate
+      .mockResolvedValueOnce([]); // no assigned stops for this agent
+
+    const summary = await getMilkCollectionSummary('2026-06-04', 'agent-with-no-routes');
+
+    expect(summary.villages).toEqual([]);
+    expect(summary.entries).toEqual([]);
+    expect(summary.shiftTotals.total).toBe(0);
   });
 });

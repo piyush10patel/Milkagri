@@ -10,6 +10,10 @@ function sessionUserId(req: Request): string {
   return (req.session as any)?.userId ?? '';
 }
 
+function sessionUserRole(req: Request): string {
+  return (req.session as any)?.userRole ?? '';
+}
+
 export async function listVillages(_req: Request, res: Response, next: NextFunction) {
   try {
     const villages = await service.listVillages();
@@ -151,7 +155,13 @@ export async function removeFarmer(req: Request, res: Response, next: NextFuncti
 
 export async function listSummary(req: Request, res: Response, next: NextFunction) {
   try {
-    const summary = await service.getMilkCollectionSummary(req.query.date as string);
+    // delivery_agent accounts now reach this endpoint even without the
+    // milk_collection permission (see the route's authorizeRoleOrPermission),
+    // so scope the result to only the villages they're actually assigned a
+    // collection route for — everyone else (admin/super_admin/billing_staff
+    // with the real permission) still sees the full org-wide summary.
+    const agentUserId = sessionUserRole(req) === 'delivery_agent' ? sessionUserId(req) : undefined;
+    const summary = await service.getMilkCollectionSummary(req.query.date as string, agentUserId);
     res.json(summary);
   } catch (err) {
     next(err);

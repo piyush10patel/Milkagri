@@ -11,7 +11,7 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { CropRotateCanvas } from '@/pages/slips/components/CropRotateCanvas';
 import { SlipEntryRow } from '@/pages/slips/components/SlipEntryRow';
 import { putSlipBatch, updateSlipBatch, putSlipEntries, enqueueSync } from '@/lib/slips/offlineDb';
-import { recognizeSlipImage, isOcrPackReady } from '@/lib/slips/ocrService';
+import { recognizeSlipImage } from '@/lib/slips/ocrService';
 import { matchFarmer } from '@/lib/slips/farmerMatcher';
 import { syncBatch } from '@/lib/slips/syncEngine';
 import type { FarmerRosterEntry, QuarterTally, SlipBatch, SlipEntry } from '@/lib/slips/types';
@@ -89,13 +89,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
 
   async function handleCropConfirm(croppedBlob: Blob) {
     setStep('processing');
-
-    if (!(await isOcrPackReady())) {
-      setOcrPackMissing(true);
-      setStep('capture');
-      setPendingFile(null);
-      return;
-    }
+    setOcrPackMissing(false);
 
     const batchId = uuidv4();
     const newBatch: SlipBatch = {
@@ -164,7 +158,15 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       setStep('review');
     } catch (err) {
       await updateSlipBatch(batchId, { status: 'failed', lastError: (err as Error).message });
-      toast('error', 'OCR failed', (err as Error).message);
+      // OCR itself fetches its own worker/core/lang assets directly — this
+      // only fails when those assets genuinely aren't reachable, which in
+      // practice means either a real network error, or the device is
+      // offline and the "Download Offline OCR Pack" step was never run.
+      if (!isOnline) {
+        setOcrPackMissing(true);
+      } else {
+        toast('error', 'OCR failed', (err as Error).message);
+      }
       setStep('capture');
     }
   }
@@ -244,9 +246,10 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
             <div className="flex items-start gap-2 rounded-lg border border-warning-200 bg-warning-50 p-3 text-sm text-warning-800">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <p>
-                The offline OCR pack isn't downloaded on this device yet. Open{' '}
-                <a href="/slips/ingest" className="underline font-medium">Slip Ingestion</a> while online and tap
-                "Download Offline OCR Pack" once, then come back here.
+                OCR couldn't run while offline because the recognition files aren't cached on this
+                device yet. Next time you're online, open{' '}
+                <a href="/slips/ingest" className="underline font-medium">Slip Ingestion</a> and tap
+                "Download Offline OCR Pack" once — after that, Ingest AI works offline too.
               </p>
             </div>
           )}

@@ -1,8 +1,24 @@
 import type { Request, Response, NextFunction } from 'express';
 import { registerDemoAccount, verifyCredentials, type AuthenticatedUser } from './auth.service.js';
 import { UnauthorizedError } from '../../lib/errors.js';
+import { getAgentRouteAssignmentSummary } from '../milk-collections/milk-collections.service.js';
 
-function saveUserSession(req: Request, res: Response, next: NextFunction, user: AuthenticatedUser, status = 200) {
+/**
+ * Route-assignment flags are only meaningful for delivery_agent accounts —
+ * every other role's nav/page visibility is governed by the permission
+ * matrix instead, not by a personal route assignment.
+ */
+async function getAssignmentsForUser(
+  role: string,
+  userId: string,
+): Promise<{ hasDeliveryAssignment: boolean; hasCollectionAssignment: boolean } | null> {
+  if (role !== 'delivery_agent') return null;
+  return getAgentRouteAssignmentSummary(userId);
+}
+
+async function saveUserSession(req: Request, res: Response, next: NextFunction, user: AuthenticatedUser, status = 200) {
+  const assignments = await getAssignmentsForUser(user.role, user.id);
+
   // Regenerate the session ID on login/register so a session a client
   // obtained before authenticating (e.g. just by hitting /api/csrf-token)
   // can never be "promoted" to an authenticated session — otherwise an
@@ -32,6 +48,7 @@ function saveUserSession(req: Request, res: Response, next: NextFunction, user: 
           name: user.name,
           role: user.role,
           isDemo: user.isDemo,
+          assignments,
         },
       });
     });
@@ -45,7 +62,7 @@ export async function login(req: Request, res: Response, next: NextFunction): Pr
 
     const user = await verifyCredentials(email, password);
 
-    saveUserSession(req, res, next, user);
+    await saveUserSession(req, res, next, user);
   } catch (err) {
     next(err);
   }
@@ -54,7 +71,7 @@ export async function login(req: Request, res: Response, next: NextFunction): Pr
 export async function register(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const user = await registerDemoAccount(req.body);
-    saveUserSession(req, res, next, user, 201);
+    await saveUserSession(req, res, next, user, 201);
   } catch (err) {
     next(err);
   }
@@ -82,13 +99,17 @@ export async function me(req: Request, res: Response, next: NextFunction): Promi
       throw new UnauthorizedError('Not authenticated');
     }
 
+    const role = (req.session as any).userRole;
+    const assignments = await getAssignmentsForUser(role, userId);
+
     res.json({
       user: {
         id: userId,
         email: (req.session as any).userEmail,
         name: (req.session as any).userName,
-        role: (req.session as any).userRole,
+        role,
         isDemo: Boolean((req.session as any).isDemo),
+        assignments,
       },
     });
   } catch (err) {
