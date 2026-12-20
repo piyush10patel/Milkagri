@@ -5,14 +5,23 @@
  * escaping and headers derived from the first row's keys.
  */
 
+/** Leading characters that spreadsheet apps (Excel, Sheets, LibreOffice) interpret as a formula. */
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
 /**
  * Escape a single CSV field value according to RFC 4180.
  * Fields containing commas, double-quotes, or newlines are wrapped in quotes.
+ * Fields that would otherwise open as a spreadsheet formula are neutralized
+ * with a leading apostrophe to prevent CSV/formula injection.
  */
 function escapeField(value: unknown): string {
   if (value === null || value === undefined) return '';
 
-  const str = value instanceof Date ? value.toISOString() : String(value);
+  let str = value instanceof Date ? value.toISOString() : String(value);
+
+  if (FORMULA_PREFIX_RE.test(str)) {
+    str = `'${str}`;
+  }
 
   // If the field contains special characters, wrap in quotes and escape inner quotes
   if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {

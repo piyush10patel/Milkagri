@@ -97,13 +97,15 @@ const AUTH_MAX_REQUESTS = 100;
 const API_MAX_REQUESTS = 1000;
 
 /**
- * Get the client IP from the request, respecting X-Forwarded-For behind a proxy.
+ * Get the client IP from the request.
+ *
+ * Uses `req.ip`, which Express derives from X-Forwarded-For only when
+ * `trust proxy` is configured (see src/server/index.ts) — and then only the
+ * hop count we actually trust. Reading the header directly here would let a
+ * client set its own X-Forwarded-For value and get a fresh rate-limit bucket
+ * on every request.
  */
 function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim();
-  }
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 

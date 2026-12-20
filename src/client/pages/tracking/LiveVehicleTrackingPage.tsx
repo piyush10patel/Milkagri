@@ -36,6 +36,13 @@ declare global {
   }
 }
 
+/** Escapes a value for safe interpolation into an innerHTML template (map popups). */
+function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!
+  ));
+}
+
 async function loadLeaflet() {
   if (window.L) return window.L;
 
@@ -44,6 +51,8 @@ async function loadLeaflet() {
     link.id = 'leaflet-css';
     link.rel = 'stylesheet';
     link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+    link.integrity = 'sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H';
+    link.crossOrigin = 'anonymous';
     document.head.appendChild(link);
   }
 
@@ -62,6 +71,8 @@ async function loadLeaflet() {
     const script = document.createElement('script');
     script.id = 'leaflet-js';
     script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    script.integrity = 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH';
+    script.crossOrigin = 'anonymous';
     script.async = true;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error('Failed to load Leaflet script'));
@@ -138,10 +149,10 @@ export default function LiveVehicleTrackingPage() {
       popupContent.style.fontSize = '12px';
       popupContent.style.lineHeight = '1.4';
       popupContent.innerHTML = `
-        <strong>${vehicle.user.name}</strong><br/>
-        Last ping: ${new Date(vehicle.latestPingAt).toLocaleString()}<br/>
-        Route: ${vehicle.latest.routeName ?? 'Unassigned'}<br/>
-        Shift: ${vehicle.latest.deliverySession ?? '—'}<br/>
+        <strong>${escapeHtml(vehicle.user.name)}</strong><br/>
+        Last ping: ${escapeHtml(new Date(vehicle.latestPingAt).toLocaleString())}<br/>
+        Route: ${escapeHtml(vehicle.latest.routeName ?? 'Unassigned')}<br/>
+        Shift: ${escapeHtml(vehicle.latest.deliverySession ?? '—')}<br/>
         Speed: ${vehicle.latest.speedKmph ?? 0} km/h
       `;
       marker.bindPopup(popupContent);

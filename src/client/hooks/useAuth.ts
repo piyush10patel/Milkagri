@@ -77,6 +77,17 @@ export function useAuthProvider(): AuthState {
       // Ignore logout errors
     }
     setUser(null);
+    // Clear any cached responses from Cache Storage — it isn't gated by the
+    // session cookie, so leftover entries would otherwise be readable by
+    // the next person to use this device.
+    if (typeof caches !== 'undefined') {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      } catch {
+        // Best effort — don't block logout on cache cleanup failing.
+      }
+    }
   }, []);
 
   return { user, loading, error, login, register, logout };

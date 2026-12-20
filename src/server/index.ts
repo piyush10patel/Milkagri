@@ -69,7 +69,10 @@ function resolveCorsOrigin() {
     return configured.length === 1 ? configured[0] : configured;
   }
 
-  return isProduction ? false : true;
+  // Never reflect an arbitrary request origin while credentials are allowed —
+  // that would let any site make authenticated cross-origin requests. Outside
+  // production, default to the local Vite dev server rather than `true`.
+  return isProduction ? false : 'http://localhost:5173';
 }
 
 function createRedisClient(url: string) {
@@ -175,10 +178,18 @@ app.use(
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Render and similar platforms terminate TLS at the proxy. Trust the first
-// proxy hop so secure cookies work correctly in production.
-if (isProduction) {
-  app.set('trust proxy', 1);
+// Render and similar platforms terminate TLS at a reverse proxy (nginx in the
+// Docker setup, the platform's own proxy on Render). Trust the configured
+// number of proxy hops so secure cookies and req.ip work correctly, and so
+// the rate limiter can't be fooled by a client-supplied X-Forwarded-For
+// value when no proxy is actually in front of the app.
+const trustProxyHops = process.env.TRUST_PROXY_HOPS
+  ? Number(process.env.TRUST_PROXY_HOPS)
+  : isProduction
+    ? 1
+    : 0;
+if (trustProxyHops > 0) {
+  app.set('trust proxy', trustProxyHops);
 }
 
 // ---------------------------------------------------------------------------
@@ -326,20 +337,32 @@ app.use('/api/v1/permissions', permissionsRoutes);
 
 // ---------------------------------------------------------------------------
 // Force reset endpoint — unregisters SW, clears caches, redirects to /
+//
+// Requires an explicit button click before anything runs. Previously the
+// reset ran automatically on page load, which meant any third-party page
+// could silently wipe a logged-in user's cache/service worker/localStorage
+// just by linking to or embedding this URL. Keeping it manual preserves the
+// legitimate use case (a field agent recovering a stuck PWA install) while
+// a drive-by link/iframe can no longer trigger it without the user noticing.
 // ---------------------------------------------------------------------------
 app.get('/__reset', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const nonce = res.locals.nonce;
   res.send(`<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Resetting…</title>
+<html><head><meta charset="utf-8"><title>Reset app data</title>
 <style nonce="${nonce}">
   body { font-family: system-ui; }
   .message { padding: 2rem; text-align: center; color: #666; }
+  button { font: inherit; padding: 0.6rem 1.2rem; cursor: pointer; }
 </style>
 </head>
 <body>
+<div class="message">
+  <p>This clears the cached app data on this device (service worker, caches, local storage) and reloads the app.</p>
+  <button id="reset-btn" type="button">Clear data and reload</button>
+</div>
 <script nonce="${nonce}">
-(function(){
+document.getElementById('reset-btn').addEventListener('click', function () {
   var steps = [];
   if ('serviceWorker' in navigator) {
     steps.push(navigator.serviceWorker.getRegistrations().then(function(regs) {
@@ -357,9 +380,8 @@ app.get('/__reset', (_req, res) => {
   }).catch(function(){
     window.location.href = '/';
   });
-})();
+});
 </script>
-<p class="message">Clearing cached data…</p>
 </body></html>`);
 });
 

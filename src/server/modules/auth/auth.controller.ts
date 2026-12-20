@@ -3,25 +3,37 @@ import { registerDemoAccount, verifyCredentials, type AuthenticatedUser } from '
 import { UnauthorizedError } from '../../lib/errors.js';
 
 function saveUserSession(req: Request, res: Response, next: NextFunction, user: AuthenticatedUser, status = 200) {
-  (req.session as any).userId = user.id;
-  (req.session as any).userRole = user.role;
-  (req.session as any).userName = user.name;
-  (req.session as any).userEmail = user.email;
-  (req.session as any).isDemo = user.isDemo;
-  req.session.save((err) => {
-    if (err) {
-      next(err);
+  // Regenerate the session ID on login/register so a session a client
+  // obtained before authenticating (e.g. just by hitting /api/csrf-token)
+  // can never be "promoted" to an authenticated session — otherwise an
+  // attacker who plants a known session ID in a victim's browser inherits
+  // the victim's session the moment they log in (session fixation).
+  req.session.regenerate((regenerateErr) => {
+    if (regenerateErr) {
+      next(regenerateErr);
       return;
     }
 
-    res.status(status).json({
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        isDemo: user.isDemo,
-      },
+    (req.session as any).userId = user.id;
+    (req.session as any).userRole = user.role;
+    (req.session as any).userName = user.name;
+    (req.session as any).userEmail = user.email;
+    (req.session as any).isDemo = user.isDemo;
+    req.session.save((err) => {
+      if (err) {
+        next(err);
+        return;
+      }
+
+      res.status(status).json({
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          isDemo: user.isDemo,
+        },
+      });
     });
   });
 }

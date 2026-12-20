@@ -40,12 +40,13 @@ export default defineConfig({
         importScripts: ['/push-sw.js'],
         runtimeCaching: [
           {
+            // API responses carry session-authenticated data (customers,
+            // billing, invoices, etc.) — never persist them in Cache
+            // Storage, which survives logout and isn't gated by the
+            // session cookie. NetworkOnly still serves the request, it
+            // just never writes the response to a cache.
             urlPattern: /^https?:\/\/.*\/api\//,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'api-cache',
-              expiration: { maxEntries: 100, maxAgeSeconds: 300 },
-            },
+            handler: 'NetworkOnly',
           },
         ],
       },

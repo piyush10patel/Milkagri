@@ -80,6 +80,13 @@ function todayStr() {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** Escapes a value for safe interpolation into an innerHTML template (map popups). */
+function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!
+  ));
+}
+
 function getStopLatLng(item: ManifestItem): [number, number] | null {
   const lat = item.dropLocation?.latitude ?? item.customerAddress?.latitude;
   const lon = item.dropLocation?.longitude ?? item.customerAddress?.longitude;
@@ -162,6 +169,8 @@ async function loadLeaflet() {
     link.id = 'leaflet-css';
     link.rel = 'stylesheet';
     link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+    link.integrity = 'sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H';
+    link.crossOrigin = 'anonymous';
     document.head.appendChild(link);
   }
 
@@ -180,6 +189,8 @@ async function loadLeaflet() {
     const script = document.createElement('script');
     script.id = 'leaflet-js';
     script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    script.integrity = 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH';
+    script.crossOrigin = 'anonymous';
     script.async = true;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error('Failed to load Leaflet script'));
@@ -379,7 +390,7 @@ export default function RouteMapPage() {
           const startPopup = document.createElement('div');
           startPopup.style.fontSize = '12px';
           startPopup.style.lineHeight = '1.4';
-          startPopup.innerHTML = `<strong>${startPoint.label}</strong><br/>Route start location`;
+          startPopup.innerHTML = `<strong>${escapeHtml(startPoint.label)}</strong><br/>Route start location`;
           startMarker.bindPopup(startPopup);
           startMarker.addTo(layerGroup);
         }
@@ -407,12 +418,12 @@ export default function RouteMapPage() {
           popupContent.style.fontSize = '12px';
           popupContent.style.lineHeight = '1.4';
           popupContent.innerHTML = `
-              <strong>#${item.sequenceOrder} ${item.customer.name}</strong><br/>
-              Phone: ${item.customer.phone}<br/>
-              Status: ${item.status}<br/>
-              ${address || 'Address not available'}<br/>
+              <strong>#${item.sequenceOrder} ${escapeHtml(item.customer.name)}</strong><br/>
+              Phone: ${escapeHtml(item.customer.phone)}<br/>
+              Status: ${escapeHtml(item.status)}<br/>
+              ${escapeHtml(address) || 'Address not available'}<br/>
               Planned Drop: ${item.plannedDropQuantity ?? item.quantity}<br/>
-              Notes: ${item.customer.deliveryNotes ?? '-'}
+              Notes: ${escapeHtml(item.customer.deliveryNotes ?? '-')}
           `;
           marker.bindPopup(popupContent);
           marker.addTo(layerGroup);
@@ -437,9 +448,9 @@ export default function RouteMapPage() {
           popupContent.style.fontSize = '12px';
           popupContent.style.lineHeight = '1.4';
           popupContent.innerHTML = `
-              <strong>#${stop.sequenceOrder} ${stop.stopName}</strong><br/>
-              Village: ${stop.villageName}<br/>
-              Farmers (${stop.farmerCount}): ${stop.farmerNames.length > 0 ? stop.farmerNames.join(', ') : '-'}
+              <strong>#${stop.sequenceOrder} ${escapeHtml(stop.stopName)}</strong><br/>
+              Village: ${escapeHtml(stop.villageName)}<br/>
+              Farmers (${stop.farmerCount}): ${stop.farmerNames.length > 0 ? escapeHtml(stop.farmerNames.join(', ')) : '-'}
           `;
           marker.bindPopup(popupContent);
           marker.addTo(layerGroup);
