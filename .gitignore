@@ -12,3 +12,9 @@ backups
 ssl
 *.log
 patch_*.js
+
+# Offline OCR pack — fetched/copied via `npm run setup:ocr-assets` and the
+# manual hin.traineddata download (see src/client/public/ocr/README.md).
+src/client/public/ocr/*.js
+src/client/public/ocr/*.wasm
+src/client/public/ocr/*.traineddata

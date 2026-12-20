@@ -1,0 +1,191 @@
+import { useMemo, useState } from 'react';
+import { ZoomIn, Check, Pencil, Ban, AlertTriangle, Copy } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/cn';
+import { FarmerCombobox } from './FarmerCombobox';
+import { TallySegmentedControl } from './TallySegmentedControl';
+import { ImageZoomModal } from './ImageZoomModal';
+import { parseWholeNumber, computeTotal } from '@/lib/slips/numeralParser';
+import type { AnomalyFlag, FarmerRosterEntry, QuarterTally, SlipEntry } from '@/lib/slips/types';
+
+const FLAG_LABELS: Record<AnomalyFlag, string> = {
+  tally_overflow: 'More than 3 tally marks',
+  ambiguous_tally_chars: 'Unclear tally marks',
+  non_numeric_whole: 'Unreadable number',
+  low_confidence: 'Low OCR confidence',
+  unmatched_farmer: 'No farmer matched',
+  duplicate_farmer_in_batch: 'Duplicate farmer on this slip',
+  slip_total_mismatch: "Doesn't match slip total",
+};
+
+interface SlipEntryRowProps {
+  entry: SlipEntry;
+  rowImageUrl: string | null;
+  roster: FarmerRosterEntry[];
+  villageId: string;
+  isDuplicateFarmer: boolean;
+  onChange: (patch: Partial<SlipEntry>) => void;
+}
+
+export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicateFarmer, onChange }: SlipEntryRowProps) {
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const [wholeText, setWholeText] = useState(
+    entry.verified_whole !== null ? String(entry.verified_whole) : entry.raw_ocr.rawWhole,
+  );
+
+  const parsedWhole = useMemo(() => parseWholeNumber(wholeText), [wholeText]);
+  const tallyCount = entry.verified_tally_count ?? (entry.ocr_tally_count as QuarterTally | null) ?? 0;
+  const total = parsedWhole.value !== null ? computeTotal(parsedWhole.value, tallyCount) : null;
+
+  const allFlags = useMemo(() => {
+    const flags = new Set<AnomalyFlag>(entry.flags);
+    if (parsedWhole.flags.length > 0) flags.add('non_numeric_whole');
+    if (!entry.verified_farmer_id) flags.add('unmatched_farmer');
+    if (isDuplicateFarmer) flags.add('duplicate_farmer_in_batch');
+    return Array.from(flags);
+  }, [entry.flags, parsedWhole.flags, entry.verified_farmer_id, isDuplicateFarmer]);
+
+  function commitWhole(text: string) {
+    setWholeText(text);
+    const result = parseWholeNumber(text);
+    const nextTotal = result.value !== null ? computeTotal(result.value, tallyCount) : null;
+    onChange({
+      verified_whole: result.value,
+      verified_total: nextTotal,
+      was_edited: result.value !== entry.ocr_whole,
+    });
+  }
+
+  function commitTally(value: QuarterTally) {
+    const nextTotal = parsedWhole.value !== null ? computeTotal(parsedWhole.value, value) : null;
+    onChange({
+      verified_tally_count: value,
+      verified_total: nextTotal,
+      was_edited: value !== entry.ocr_tally_count,
+    });
+  }
+
+  const lowConfidence = entry.raw_ocr.confidence !== null && entry.raw_ocr.confidence < 60;
+
+  return (
+    <div
+      className={cn(
+        'rounded-xl border p-4 space-y-3',
+        entry.reviewState === 'approved' && 'border-success-200 bg-success-50/40',
+        entry.reviewState === 'rejected' && 'border-danger-200 bg-danger-50/40 opacity-60',
+        entry.reviewState === 'pending' && allFlags.length > 0 && 'border-warning-300',
+        entry.reviewState === 'pending' && allFlags.length === 0 && 'border-neutral-200',
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        {lowConfidence && <Badge variant="warning" size="sm"><AlertTriangle className="h-3 w-3" />{FLAG_LABELS.low_confidence}</Badge>}
+        {allFlags.map((flag) => (
+          <Badge key={flag} variant="danger" size="sm">
+            <AlertTriangle className="h-3 w-3" />
+            {FLAG_LABELS[flag]}
+          </Badge>
+        ))}
+        {entry.was_edited && <Badge variant="info" size="sm">Edited from OCR</Badge>}
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-4">
+        {rowImageUrl && (
+          <button
+            type="button"
+            onClick={() => setZoomOpen(true)}
+            className="relative shrink-0 w-full sm:w-40 h-20 rounded-lg overflow-hidden border border-neutral-200 group"
+          >
+            <img src={rowImageUrl} alt="Slip row" className="h-full w-full object-cover" />
+            <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition-colors">
+              <ZoomIn className="h-5 w-5 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+            </span>
+          </button>
+        )}
+
+        <div className="flex-1 grid grid-cols-1 sm:grid-cols-[1fr_auto_auto_auto] gap-3 items-end">
+          <div>
+            <label className="block text-xs font-medium text-neutral-500 mb-1">Farmer</label>
+            <FarmerCombobox
+              roster={roster}
+              villageId={villageId}
+              rawOcrName={entry.raw_ocr.rawName}
+              selectedFarmerId={entry.verified_farmer_id}
+              onSelect={(farmerId) => onChange({ verified_farmer_id: farmerId, was_edited: farmerId !== entry.ocr_matched_farmer_id })}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-neutral-500 mb-1">Whole number</label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={wholeText}
+              onChange={(e) => commitWhole(e.target.value)}
+              className={cn(
+                'w-20 rounded-lg border px-2 py-2 text-sm font-mono text-center',
+                'focus:outline-none focus:ring-2 focus:ring-primary-200 focus:border-primary-400',
+                parsedWhole.value === null ? 'border-danger-300 bg-danger-50' : 'border-neutral-300',
+              )}
+              placeholder="०-९"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-neutral-500 mb-1">Quarter tally</label>
+            <TallySegmentedControl
+              value={(entry.verified_tally_count ?? (entry.ocr_tally_count as QuarterTally | null)) ?? 0}
+              onChange={commitTally}
+            />
+          </div>
+
+          <div className="text-right">
+            <label className="block text-xs font-medium text-neutral-500 mb-1">Total</label>
+            <p className="font-mono text-lg font-semibold text-neutral-900 tabular-nums">
+              {total !== null ? total.toFixed(2) : '—'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between pt-1 border-t border-neutral-100">
+        <p className="text-xs text-neutral-400 truncate max-w-[50%]" title={entry.raw_ocr.rawText}>
+          <Copy className="h-3 w-3 inline mr-1" />
+          OCR: {entry.raw_ocr.rawText || '(empty)'}
+        </p>
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={entry.reviewState === 'approved' ? 'success' : 'secondary'}
+            disabled={!entry.verified_farmer_id || total === null}
+            onClick={() => onChange({ reviewState: 'approved', verifiedAt: Date.now() })}
+          >
+            <Check className="h-3.5 w-3.5" />
+            Approve
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={entry.reviewState === 'needs_edit' ? 'primary' : 'secondary'}
+            onClick={() => onChange({ reviewState: 'needs_edit' })}
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Needs edit
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={entry.reviewState === 'rejected' ? 'danger' : 'secondary'}
+            onClick={() => onChange({ reviewState: 'rejected' })}
+          >
+            <Ban className="h-3.5 w-3.5" />
+            Reject
+          </Button>
+        </div>
+      </div>
+
+      {rowImageUrl && <ImageZoomModal open={zoomOpen} onClose={() => setZoomOpen(false)} src={rowImageUrl} />}
+    </div>
+  );
+}

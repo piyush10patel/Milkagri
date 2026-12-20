@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
@@ -6,6 +6,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { startSyncEngine } from '@/lib/slips/syncEngine';
 import {
   LayoutDashboard,
   Users,
@@ -37,6 +38,7 @@ import {
   UserCheck,
   Warehouse,
   FileText,
+  ScanLine,
 } from 'lucide-react';
 
 interface NavItem {
@@ -67,6 +69,13 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Inventory', to: '/inventory', permission: 'inventory', icon: <Warehouse className="h-4 w-4" /> },
   { label: 'Settings', to: '/settings', permission: 'settings', icon: <Settings className="h-4 w-4" /> },
   { label: 'Audit Log', to: '/audit-logs', permission: 'audit_logs', icon: <FileText className="h-4 w-4" /> },
+];
+
+// Role-gated rather than permission-gated — /slips/ingest itself is locked
+// to the delivery_agent role (see App.tsx RequireRole), so this item would
+// otherwise 404 for anyone else who happened to hold milk_collection.
+const FIELD_NAV_ITEMS: NavItem[] = [
+  { label: 'Slip Ingestion', to: '/slips/ingest', icon: <ScanLine className="h-4 w-4" /> },
 ];
 
 const COLLECTION_NAV_ITEMS: NavItem[] = [
@@ -149,12 +158,21 @@ export default function Layout() {
   const [showUserMenu, setShowUserMenu] = useState(false);
   usePageTitle();
 
+  // Runs app-wide for the whole authenticated session — not tied to any one
+  // page — so a slip batch captured via "Ingest AI" on a village page still
+  // syncs automatically the moment connectivity returns, even if the user
+  // has since navigated away.
+  useEffect(() => {
+    return startSyncEngine(() => {});
+  }, []);
+
   if (!user) return null;
 
   const isSuperAdmin = user.role === 'super_admin';
   const canViewNotifications = isSuperAdmin || permissions.has('notifications');
   const items = getVisibleItems(NAV_ITEMS, permissions, isSuperAdmin);
   const collectionItems = getVisibleItems(COLLECTION_NAV_ITEMS, permissions, isSuperAdmin);
+  const fieldItems = user.role === 'delivery_agent' ? FIELD_NAV_ITEMS : [];
 
   return (
     <div className="min-h-screen bg-neutral-50 flex">
@@ -198,6 +216,12 @@ export default function Layout() {
             <>
               <div className="mx-4 my-1 border-t border-neutral-100" />
               <SidebarNav items={collectionItems} label="Collections" />
+            </>
+          )}
+          {fieldItems.length > 0 && (
+            <>
+              <div className="mx-4 my-1 border-t border-neutral-100" />
+              <SidebarNav items={fieldItems} label="Field Tools" />
             </>
           )}
         </nav>

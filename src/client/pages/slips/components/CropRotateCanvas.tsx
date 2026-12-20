@@ -1,0 +1,241 @@
+import { useEffect, useRef, useState } from 'react';
+import { RotateCcw, RotateCw, Check, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+
+interface CropRotateCanvasProps {
+  imageBlob: Blob;
+  onConfirm: (croppedBlob: Blob) => void;
+  onCancel: () => void;
+}
+
+interface CropBox {
+  x: number; // fraction of rendered width, 0-1
+  y: number;
+  width: number;
+  height: number;
+}
+
+type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se';
+
+const DEFAULT_BOX: CropBox = { x: 0.05, y: 0.05, width: 0.9, height: 0.9 };
+
+/**
+ * Crop + rotate step before OCR. Quick 90° buttons handle a sideways
+ * photo; the fine slider handles deskewing a slip that was photographed at
+ * a slight angle. The crop box is stored as fractions of the rendered
+ * canvas so it maps cleanly onto the full-resolution output regardless of
+ * how large the preview is on screen.
+ */
+export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const dragRef = useRef<{ handle: DragHandle; startX: number; startY: number; box: CropBox } | null>(null);
+
+  const [quickRotation, setQuickRotation] = useState(0); // 0 | 90 | 180 | 270
+  const [fineRotation, setFineRotation] = useState(0); // -15..15, deskew
+  const [box, setBox] = useState<CropBox>(DEFAULT_BOX);
+  const [renderSize, setRenderSize] = useState({ width: 0, height: 0 });
+
+  // Load the source image once.
+  useEffect(() => {
+    const url = URL.createObjectURL(imageBlob);
+    const img = new Image();
+    img.onload = () => {
+      imageRef.current = img;
+      draw();
+    };
+    img.src = url;
+    return () => URL.revokeObjectURL(url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageBlob]);
+
+  // Redraw whenever rotation changes.
+  useEffect(() => {
+    draw();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickRotation, fineRotation]);
+
+  function draw() {
+    const img = imageRef.current;
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!img || !canvas || !container) return;
+
+    const totalRotationRad = ((quickRotation + fineRotation) * Math.PI) / 180;
+    const swapDimensions = quickRotation === 90 || quickRotation === 270;
+    const sourceW = swapDimensions ? img.height : img.width;
+    const sourceH = swapDimensions ? img.width : img.height;
+
+    const maxW = container.clientWidth;
+    const scale = Math.min(1, maxW / sourceW);
+    const renderW = Math.round(sourceW * scale);
+    const renderH = Math.round(sourceH * scale);
+
+    canvas.width = renderW;
+    canvas.height = renderH;
+    setRenderSize({ width: renderW, height: renderH });
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, renderW, renderH);
+    ctx.save();
+    ctx.translate(renderW / 2, renderH / 2);
+    ctx.rotate(totalRotationRad);
+    const drawScale = scale;
+    ctx.drawImage(img, (-img.width * drawScale) / 2, (-img.height * drawScale) / 2, img.width * drawScale, img.height * drawScale);
+    ctx.restore();
+  }
+
+  function handlePointerDown(handle: DragHandle) {
+    return (e: React.PointerEvent) => {
+      e.stopPropagation();
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      dragRef.current = { handle, startX: e.clientX, startY: e.clientY, box };
+    };
+  }
+
+  function handlePointerMove(e: React.PointerEvent) {
+    const drag = dragRef.current;
+    if (!drag || renderSize.width === 0) return;
+
+    const dxFrac = (e.clientX - drag.startX) / renderSize.width;
+    const dyFrac = (e.clientY - drag.startY) / renderSize.height;
+    const { box: start, handle } = drag;
+
+    let next: CropBox = { ...start };
+    const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+    if (handle === 'move') {
+      next.x = clamp01(start.x + dxFrac);
+      next.y = clamp01(start.y + dyFrac);
+      next.x = Math.min(next.x, 1 - start.width);
+      next.y = Math.min(next.y, 1 - start.height);
+    } else {
+      if (handle.includes('w')) {
+        const newX = clamp01(start.x + dxFrac);
+        next.width = start.width + (start.x - newX);
+        next.x = newX;
+      }
+      if (handle.includes('e')) {
+        next.width = clamp01(start.width + dxFrac);
+      }
+      if (handle.includes('n')) {
+        const newY = clamp01(start.y + dyFrac);
+        next.height = start.height + (start.y - newY);
+        next.y = newY;
+      }
+      if (handle.includes('s')) {
+        next.height = clamp01(start.height + dyFrac);
+      }
+      next.width = Math.max(0.05, next.width);
+      next.height = Math.max(0.05, next.height);
+    }
+
+    setBox(next);
+  }
+
+  function handlePointerUp() {
+    dragRef.current = null;
+  }
+
+  function handleConfirm() {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const cropCanvas = document.createElement('canvas');
+    const pxX = Math.round(box.x * canvas.width);
+    const pxY = Math.round(box.y * canvas.height);
+    const pxW = Math.round(box.width * canvas.width);
+    const pxH = Math.round(box.height * canvas.height);
+
+    cropCanvas.width = pxW;
+    cropCanvas.height = pxH;
+    const ctx = cropCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(canvas, pxX, pxY, pxW, pxH, 0, 0, pxW, pxH);
+
+    cropCanvas.toBlob((blob) => {
+      if (blob) onConfirm(blob);
+    }, 'image/png');
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Button type="button" size="sm" variant="secondary" onClick={() => setQuickRotation((r) => (r + 270) % 360)}>
+            <RotateCcw className="h-3.5 w-3.5" />
+            Rotate left
+          </Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => setQuickRotation((r) => (r + 90) % 360)}>
+            <RotateCw className="h-3.5 w-3.5" />
+            Rotate right
+          </Button>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-neutral-500">
+          <span>Deskew</span>
+          <input
+            type="range"
+            min={-15}
+            max={15}
+            step={0.5}
+            value={fineRotation}
+            onChange={(e) => setFineRotation(Number(e.target.value))}
+            className="w-32"
+          />
+          <span className="font-mono w-10 text-right">{fineRotation.toFixed(1)}°</span>
+        </div>
+      </div>
+
+      <div ref={containerRef} className="relative mx-auto w-full max-w-xl bg-neutral-900 rounded-lg overflow-hidden touch-none">
+        <canvas ref={canvasRef} className="block w-full h-auto" />
+        {renderSize.width > 0 && (
+          <div
+            className="absolute border-2 border-primary-400 bg-primary-400/10 cursor-move"
+            style={{
+              left: `${box.x * 100}%`,
+              top: `${box.y * 100}%`,
+              width: `${box.width * 100}%`,
+              height: `${box.height * 100}%`,
+            }}
+            onPointerDown={handlePointerDown('move')}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+          >
+            {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+              <div
+                key={corner}
+                onPointerDown={handlePointerDown(corner)}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                className="absolute h-4 w-4 rounded-full bg-primary-500 border-2 border-white shadow"
+                style={{
+                  left: corner.includes('w') ? -8 : undefined,
+                  right: corner.includes('e') ? -8 : undefined,
+                  top: corner.includes('n') ? -8 : undefined,
+                  bottom: corner.includes('s') ? -8 : undefined,
+                  cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
+                }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      <p className="text-xs text-neutral-500 text-center">
+        Drag the corners to trim borders, then rotate/deskew so rows read horizontally.
+      </p>
+
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          <X className="h-4 w-4" />
+          Cancel
+        </Button>
+        <Button type="button" onClick={handleConfirm}>
+          <Check className="h-4 w-4" />
+          Use this crop
+        </Button>
+      </div>
+    </div>
+  );
+}

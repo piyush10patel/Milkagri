@@ -37,6 +37,11 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         globPatterns: ['**/*.{js,css,ico,png,svg,woff2}'],
+        // OCR pack assets (worker/core/traineddata) are multi-megabyte and
+        // must only be fetched when the user taps "Download Offline OCR
+        // Pack" — excluding them here keeps them out of the eager
+        // app-shell precache that installs on every visit.
+        globIgnores: ['ocr/**'],
         importScripts: ['/push-sw.js'],
         runtimeCaching: [
           {
@@ -47,6 +52,19 @@ export default defineConfig({
             // just never writes the response to a cache.
             urlPattern: /^https?:\/\/.*\/api\//,
             handler: 'NetworkOnly',
+          },
+          {
+            // Downloaded on demand via the "Download Offline OCR Pack"
+            // button (src/client/lib/slips/ocrService.ts). Once fetched,
+            // CacheFirst serves every later request — including fully
+            // offline recognition — straight from Cache Storage.
+            urlPattern: /\/ocr\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'ocr-pack-cache',
+              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [200] },
+            },
           },
         ],
       },

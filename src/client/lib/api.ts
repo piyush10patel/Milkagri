@@ -62,6 +62,40 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/**
+ * POST a FormData body (file uploads) with the same CSRF handling as
+ * `request()`, but without forcing a JSON Content-Type — the browser must
+ * set the multipart boundary itself.
+ */
+async function requestForm<T>(url: string, formData: FormData): Promise<T> {
+  const headers = new Headers();
+  if (!csrfToken) {
+    await fetchCsrfToken();
+  }
+  headers.set('csrf-token', csrfToken!);
+
+  const res = await fetch(url, { method: 'POST', headers, body: formData, credentials: 'include' });
+
+  if (res.status === 403) {
+    const body = await res.clone().json().catch(() => null);
+    if (body?.code === 'EBADCSRFTOKEN') {
+      await fetchCsrfToken();
+      headers.set('csrf-token', csrfToken!);
+      const retry = await fetch(url, { method: 'POST', headers, body: formData, credentials: 'include' });
+      if (!retry.ok) {
+        throw await parseError(retry);
+      }
+      return retry.json() as Promise<T>;
+    }
+  }
+
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+
+  return res.json() as Promise<T>;
+}
+
 async function parseError(res: Response): Promise<ApiError> {
   try {
     const body = await res.json();
@@ -90,5 +124,6 @@ export const api = {
     request<T>(url, { method: 'PATCH', body: data ? JSON.stringify(data) : undefined }),
   delete: <T>(url: string, data?: unknown) =>
     request<T>(url, { method: 'DELETE', body: data ? JSON.stringify(data) : undefined }),
+  postForm: <T>(url: string, formData: FormData) => requestForm<T>(url, formData),
   refreshCsrfToken: () => fetchCsrfToken(),
 };

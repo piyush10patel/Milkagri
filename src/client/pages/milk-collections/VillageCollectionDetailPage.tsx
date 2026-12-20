@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { IngestAiModal } from './IngestAiModal';
 
 type DeliverySession = 'morning' | 'evening';
 
@@ -99,6 +100,7 @@ export default function VillageCollectionDetailPage() {
   const [editingFarmer, setEditingFarmer] = useState<Farmer | null>(null);
   const [collectionFarmer, setCollectionFarmer] = useState<Farmer | null>(null);
   const [showIndividualModal, setShowIndividualModal] = useState(false);
+  const [showIngestAiModal, setShowIngestAiModal] = useState(false);
 
   const date = searchParams.get('date') || todayStr();
 
@@ -160,6 +162,9 @@ export default function VillageCollectionDetailPage() {
           </button>
           <button type="button" onClick={() => setShowIndividualModal(true)} className="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
             Record Total
+          </button>
+          <button type="button" onClick={() => setShowIngestAiModal(true)} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+            Ingest AI
           </button>
         </div>
       </div>
@@ -272,6 +277,16 @@ export default function VillageCollectionDetailPage() {
       {editingFarmer && <FarmerManageModal farmer={editingFarmer} onClose={() => setEditingFarmer(null)} onSaved={() => { setEditingFarmer(null); refresh(); }} />}
       {collectionFarmer && <CollectionEntryModal village={village} farmer={collectionFarmer} date={date} existingEntries={entries.filter((item) => item.farmerId === collectionFarmer.id)} onClose={() => setCollectionFarmer(null)} onSaved={() => { setCollectionFarmer(null); refresh(); }} />}
       {showIndividualModal && <VillageIndividualRecordModal village={village} date={date} existingEntries={individualEntries} onClose={() => setShowIndividualModal(false)} onSaved={() => { setShowIndividualModal(false); refresh(); }} />}
+      {showIngestAiModal && (
+        <IngestAiModal
+          villageId={village.id}
+          villageName={village.name}
+          farmers={village.farmers}
+          date={date}
+          onClose={() => setShowIngestAiModal(false)}
+          onRecorded={refresh}
+        />
+      )}
     </div>
   );
 }

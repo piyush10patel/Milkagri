@@ -38,6 +38,7 @@ import agentAssignmentsRoutes from './modules/agent-assignments/agent-assignment
 import agentCollectionsRoutes from './modules/agent-collections/agent-collections.routes.js';
 import agentRemittancesRoutes from './modules/agent-remittances/agent-remittances.routes.js';
 import permissionsRoutes from './modules/permissions/permissions.routes.js';
+import slipsRoutes from './modules/slips/slips.routes.js';
 import {
   bootstrapSuperAdmin,
   hasBootstrapAdminEnv,
@@ -308,6 +309,7 @@ app.use('/api/agent-assignments', agentAssignmentsRoutes);
 app.use('/api/agent-collections', agentCollectionsRoutes);
 app.use('/api/agent-remittances', agentRemittancesRoutes);
 app.use('/api/permissions', permissionsRoutes);
+app.use('/api/slips', slipsRoutes);
 
 // Duplicate under /api/v1 so client calls with v1 prefix work
 app.use('/api/v1/auth', authRoutes);
@@ -334,6 +336,7 @@ app.use('/api/v1/agent-assignments', agentAssignmentsRoutes);
 app.use('/api/v1/agent-collections', agentCollectionsRoutes);
 app.use('/api/v1/agent-remittances', agentRemittancesRoutes);
 app.use('/api/v1/permissions', permissionsRoutes);
+app.use('/api/v1/slips', slipsRoutes);
 
 // ---------------------------------------------------------------------------
 // Force reset endpoint — unregisters SW, clears caches, redirects to /

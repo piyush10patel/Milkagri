@@ -55,6 +55,7 @@ const AgentCollectionDashboardPage = React.lazy(() => import('@/pages/collection
 const AgentCollectionWorkPage = React.lazy(() => import('@/pages/collections/AgentCollectionWorkPage'));
 const PermissionMatrixPage = React.lazy(() => import('@/pages/settings/PermissionMatrixPage'));
 const AgentsManagementPage = React.lazy(() => import('@/pages/collections/AgentsManagementPage'));
+const SlipIngestPage = React.lazy(() => import('@/pages/slips/SlipIngestPage'));
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
   const { user, loading } = useAuth();
@@ -163,6 +164,7 @@ export default function App() {
           <Route path="collections/dashboard" element={<AgentCollectionDashboardPage />} />
           <Route path="collections/my-work" element={<AgentCollectionWorkPage />} />
           <Route path="collections/agents-management" element={<AgentsManagementPage />} />
+          <Route path="slips/ingest" element={<RequireRole role="delivery_agent"><SlipIngestPage /></RequireRole>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes></Suspense>
