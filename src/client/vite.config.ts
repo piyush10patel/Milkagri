@@ -1,9 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { visualizer } from 'rollup-plugin-visualizer';
 import path from 'path';
 
 const enablePwa = process.env.ENABLE_PWA === 'true';
+const analyzeBundle = process.env.ANALYZE_BUNDLE === 'true';
 
 export default defineConfig({
   define: {
@@ -11,6 +13,12 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    // Opt-in only (ANALYZE_BUNDLE=true npm run build:client) — produces a
+    // real gzip-size treemap for periodic audits without slowing down or
+    // changing the output of every normal build.
+    ...(analyzeBundle
+      ? [visualizer({ filename: 'dist/client/stats.html', gzipSize: true, open: false })]
+      : []),
     ...(enablePwa
       ? [VitePWA({
       registerType: 'autoUpdate',
@@ -45,6 +53,23 @@ export default defineConfig({
         importScripts: ['/push-sw.js'],
         runtimeCaching: [
           {
+            // Narrow, deliberate exception to the NetworkOnly rule below —
+            // must be registered first, since Workbox uses the first
+            // matching route and this pattern is a subset of the next
+            // rule's. The village/farmer roster is read-only, low-
+            // sensitivity reference data that's re-fetched on every
+            // village-page visit; StaleWhileRevalidate means a repeat visit
+            // paints instantly from cache while a fresh copy loads behind
+            // it. Every other /api/ route (billing, payments, customers)
+            // stays on NetworkOnly exactly as it was.
+            urlPattern: /\/api\/(v1\/)?milk-collections\/villages(\?|$)/,
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'roster-cache',
+              expiration: { maxEntries: 10, maxAgeSeconds: 300 },
+            },
+          },
+          {
             // API responses carry session-authenticated data (customers,
             // billing, invoices, etc.) — never persist them in Cache
             // Storage, which survives logout and isn't gated by the
@@ -77,6 +102,20 @@ export default defineConfig({
     emptyOutDir: true,
     reportCompressedSize: false,
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        // Without this, Rollup's automatic chunking splits widely-shared
+        // modules (lucide-react icons especially) into many separate
+        // sub-2KB files — each lazy route then has to fetch several tiny
+        // chunks before it can render, and each one is its own round trip
+        // on a high-latency mobile connection. Consolidating them into one
+        // named vendor chunk means it's fetched and cached once.
+        manualChunks: {
+          'vendor-icons': ['lucide-react'],
+          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+        },
+      },
+    },
   },
   server: {
     proxy: {

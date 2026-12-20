@@ -42,23 +42,27 @@ export function levenshteinDistance(a: string, b: string): number {
   return prevRow[b.length];
 }
 
-/** Normalized similarity in [0, 1], where 1 is an exact match, derived from edit distance. */
-export function levenshteinSimilarity(a: string, b: string): number {
-  const normA = normalizeName(a);
-  const normB = normalizeName(b);
+/** Normalized similarity in [0, 1], where 1 is an exact match, derived from edit distance. Expects already-normalized input. */
+function levenshteinSimilarityNormalized(normA: string, normB: string): number {
   const maxLen = Math.max(normA.length, normB.length);
   if (maxLen === 0) return 1;
   return 1 - levenshteinDistance(normA, normB) / maxLen;
+}
+
+/** Normalized similarity in [0, 1], where 1 is an exact match, derived from edit distance. */
+export function levenshteinSimilarity(a: string, b: string): number {
+  return levenshteinSimilarityNormalized(normalizeName(a), normalizeName(b));
 }
 
 /**
  * Token-set similarity: treats each name as a bag of words and scores by
  * overlap. This catches cases Levenshtein alone misses — e.g. OCR dropping
  * or reordering a middle name/surname — as long as most words survive.
+ * Expects already-normalized input.
  */
-export function tokenSimilarity(a: string, b: string): number {
-  const tokensA = normalizeName(a).split(' ').filter(Boolean);
-  const tokensB = normalizeName(b).split(' ').filter(Boolean);
+function tokenSimilarityNormalized(normA: string, normB: string): number {
+  const tokensA = normA.split(' ').filter(Boolean);
+  const tokensB = normB.split(' ').filter(Boolean);
   if (tokensA.length === 0 || tokensB.length === 0) return 0;
 
   const setB = new Set(tokensB);
@@ -69,10 +73,22 @@ export function tokenSimilarity(a: string, b: string): number {
   return (2 * matched) / (tokensA.length + tokensB.length);
 }
 
-/** Blended score: primarily edit-distance similarity, with a token-overlap boost. */
+/** Token-set similarity — see tokenSimilarityNormalized. Normalizes its inputs first. */
+export function tokenSimilarity(a: string, b: string): number {
+  return tokenSimilarityNormalized(normalizeName(a), normalizeName(b));
+}
+
+/**
+ * Blended score: primarily edit-distance similarity, with a token-overlap
+ * boost. Normalizes each string once (not once per sub-score) — this runs
+ * once per roster entry per keystroke in the farmer combobox, so avoiding
+ * redundant normalization matters.
+ */
 function combinedScore(raw: string, candidate: string): number {
-  const lev = levenshteinSimilarity(raw, candidate);
-  const token = tokenSimilarity(raw, candidate);
+  const normRaw = normalizeName(raw);
+  const normCandidate = normalizeName(candidate);
+  const lev = levenshteinSimilarityNormalized(normRaw, normCandidate);
+  const token = tokenSimilarityNormalized(normRaw, normCandidate);
   return Math.max(lev, 0.7 * lev + 0.3 * token);
 }
 

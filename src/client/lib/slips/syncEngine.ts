@@ -53,7 +53,29 @@ export interface SyncBatchResult {
   error: string | null;
 }
 
-/** Syncs one batch: every approved entry not yet synced, in order. */
+/**
+ * Runs `worker` over `items` with at most `concurrency` in flight at once.
+ * Fully sequential uploads mean a 30-row batch on a flaky connection pays
+ * every round trip serially; fully unbounded parallelism risks flooding
+ * the connection or the server. A small fixed pool gets most of the
+ * speedup without either downside.
+ */
+async function runPool<T>(items: T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+  const queue = [...items];
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      let item: T | undefined;
+      // eslint-disable-next-line no-cond-assign
+      while ((item = queue.shift()) !== undefined) {
+        await worker(item);
+      }
+    }),
+  );
+}
+
+const SYNC_CONCURRENCY = 4;
+
+/** Syncs one batch: every approved entry not yet synced, with bounded concurrency. */
 export async function syncBatch(batchId: string): Promise<SyncBatchResult> {
   const batch = await getSlipBatch(batchId);
   if (!batch) {
@@ -68,7 +90,7 @@ export async function syncBatch(batchId: string): Promise<SyncBatchResult> {
   let failedCount = 0;
   let firstError: string | null = null;
 
-  for (const entry of entries) {
+  await runPool(entries, SYNC_CONCURRENCY, async (entry) => {
     try {
       await syncEntry(batch, entry);
       if (entry.syncStatus === 'synced' || entry.reviewState === 'approved') syncedCount += 1;
@@ -77,10 +99,14 @@ export async function syncBatch(batchId: string): Promise<SyncBatchResult> {
       const apiErr = err as ApiError;
       firstError = apiErr.message ?? (err as Error).message ?? 'Unknown sync error';
     }
-  }
+  });
 
   if (failedCount === 0) {
-    await updateSlipBatch(batchId, { status: 'synced', lastError: undefined });
+    // Drop the image now that every row made it to the server — the
+    // verified data is durable there, and raw_ocr on each entry already
+    // preserves what OCR actually saw for later audit. Keeping the photo
+    // around indefinitely would grow IndexedDB storage with no eviction.
+    await updateSlipBatch(batchId, { status: 'synced', lastError: undefined, imageBlob: undefined });
     await dequeueSync(queueItem.id);
     await recordSyncAttempt(queueItem.id, null);
   } else {

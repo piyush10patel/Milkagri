@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { Link } from 'react-router-dom';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Truck,
   Clock,
@@ -17,30 +17,19 @@ import {
   ChevronLeft,
   ChevronRight,
   Activity,
-  TrendingUp,
   MapPin,
   ClipboardList,
   BarChart3,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-} from 'recharts';
 import { Card, CardHeader, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/page-header';
+
+// recharts is a heavy dependency (~8MB unpacked) — lazy-load the chart
+// section so it's never on the critical path for this page's first paint.
+const DashboardCharts = lazy(() => import('./dashboard/DashboardCharts'));
 
 interface DashboardStats {
   todayDeliveries: number;
@@ -78,21 +67,6 @@ interface AgentCollectionDashboardResponse {
     }>;
   }>;
 }
-
-const container = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: { staggerChildren: 0.05 },
-  },
-};
-
-const item = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.3 } },
-};
-
-const CHART_COLORS = ['#2563eb', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -152,133 +126,37 @@ export default function DashboardPage() {
 
   const isLoading = false; // hero zero
 
-  const chartData = [
-    { name: 'Mon', deliveries: 42, revenue: 24000 },
-    { name: 'Tue', deliveries: 38, revenue: 22100 },
-    { name: 'Wed', deliveries: 45, revenue: 26800 },
-    { name: 'Thu', deliveries: 40, revenue: 23500 },
-    { name: 'Fri', deliveries: 48, revenue: 28100 },
-    { name: 'Sat', deliveries: 35, revenue: 21000 },
-    { name: 'Sun', deliveries: 30, revenue: 18500 },
-  ];
-
-  const pieData = [
-    { name: 'Morning', value: 65 },
-    { name: 'Evening', value: 35 },
-  ];
-
   return (
-    <motion.div variants={container} initial="hidden" animate="show" className="space-y-6">
-      <motion.div variants={item}>
+    <div className="space-y-6">
+      <div className="animate-slide-up">
         <PageHeader
           title={`Good ${now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening'}, ${user?.name?.split(' ')[0] ?? 'User'}`}
           description={`Here's your overview for ${today}`}
         />
-      </motion.div>
+      </div>
 
       {user?.role === 'delivery_agent' && (
-        <motion.div variants={item}>
+        <div className="animate-slide-up">
           <AgentWorkPanel today={today} data={agentDashboardData} />
-        </motion.div>
+        </div>
       )}
 
       {/* KPI Cards */}
-      <motion.div variants={item} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+      <div className="animate-slide-up grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         <KpiCard label="Today's Deliveries" value={todayDeliveries.toLocaleString('en-IN')} loading={isLoading} icon={<Truck className="h-4 w-4" />} />
         <KpiCard label="Pending" value={pendingDeliveries.toLocaleString('en-IN')} loading={isLoading} icon={<Clock className="h-4 w-4" />} trend={{ value: 12, positive: false }} />
         <KpiCard label="Revenue This Month" value={`₹${monthRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`} loading={isLoading} icon={<IndianRupee className="h-4 w-4" />} trend={{ value: 8, positive: true }} />
         <KpiCard label="Outstanding" value={`₹${outstandingPayments.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`} loading={isLoading} icon={<AlertCircle className="h-4 w-4" />} trend={{ value: 5, positive: false }} />
         <KpiCard label="Active Customers" value={activeCustomers.toLocaleString('en-IN')} loading={isLoading} icon={<Users className="h-4 w-4" />} trend={{ value: 3, positive: true }} />
-      </motion.div>
+      </div>
 
-      {/* Charts Row */}
-      <motion.div variants={item} className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Revenue Chart */}
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold text-neutral-900">Weekly Overview</h2>
-                <p className="text-xs text-neutral-500">Delivery and revenue trends</p>
-              </div>
-              <Badge variant="info" size="sm">
-                <TrendingUp className="h-3 w-3 mr-1" /> +12%
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} barGap={4}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: '1px solid #e2e8f0',
-                      boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-                      fontSize: '13px',
-                    }}
-                  />
-                  <Bar dataKey="deliveries" fill="#2563eb" radius={[4, 4, 0, 0]} name="Deliveries" />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Session Distribution */}
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold text-neutral-900">Session Split</h2>
-                <p className="text-xs text-neutral-500">Delivery distribution</p>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="h-64 flex items-center justify-center">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={pieData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={60}
-                    outerRadius={90}
-                    paddingAngle={4}
-                    dataKey="value"
-                  >
-                    {pieData.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: '1px solid #e2e8f0',
-                      fontSize: '13px',
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="flex justify-center gap-6 mt-2">
-              {pieData.map((entry, index) => (
-                <div key={entry.name} className="flex items-center gap-2">
-                  <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: CHART_COLORS[index] }} />
-                  <span className="text-xs text-neutral-600">{entry.name} ({entry.value}%)</span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </motion.div>
+      {/* Charts Row — lazy-loaded; recharts never blocks this page's first paint */}
+      <Suspense fallback={<div className="h-64 animate-pulse bg-neutral-100 rounded-xl" />}>
+        <DashboardCharts />
+      </Suspense>
 
       {/* GPS + Handover */}
-      <motion.div variants={item} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="animate-slide-up grid grid-cols-1 lg:grid-cols-2 gap-4">
         {user?.role === 'super_admin' && gpsData && (
           <Card hover>
             <CardContent>
@@ -350,15 +228,15 @@ export default function DashboardPage() {
             </div>
           </CardContent>
         </Card>
-      </motion.div>
+      </div>
 
       {/* Handover Notes for Admin+ */}
       {(user?.role === 'admin' || user?.role === 'super_admin') && (
-        <motion.div variants={item}>
+        <div className="animate-slide-up">
           <HandoverSection />
-        </motion.div>
+        </div>
       )}
-    </motion.div>
+    </div>
   );
 }
 

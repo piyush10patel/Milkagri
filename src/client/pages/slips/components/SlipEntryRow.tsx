@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { ZoomIn, Check, Pencil, Ban, AlertTriangle, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -25,14 +25,20 @@ interface SlipEntryRowProps {
   roster: FarmerRosterEntry[];
   villageId: string;
   isDuplicateFarmer: boolean;
-  onChange: (patch: Partial<SlipEntry>) => void;
+  // Takes the entry id explicitly so the parent can pass one stable,
+  // top-level callback (e.g. a useCallback'd handleEntryChange) directly —
+  // no new closure per row per render, which is what React.memo below
+  // actually needs to be able to skip unrelated rows.
+  onChange: (entryId: string, patch: Partial<SlipEntry>) => void;
 }
 
-export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicateFarmer, onChange }: SlipEntryRowProps) {
+export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicateFarmer, onChange }: SlipEntryRowProps) {
   const [zoomOpen, setZoomOpen] = useState(false);
   const [wholeText, setWholeText] = useState(
     entry.verified_whole !== null ? String(entry.verified_whole) : entry.raw_ocr.rawWhole,
   );
+
+  const emit = useCallback((patch: Partial<SlipEntry>) => onChange(entry.id, patch), [entry.id, onChange]);
 
   const parsedWhole = useMemo(() => parseWholeNumber(wholeText), [wholeText]);
   const tallyCount = entry.verified_tally_count ?? (entry.ocr_tally_count as QuarterTally | null) ?? 0;
@@ -50,7 +56,7 @@ export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicat
     setWholeText(text);
     const result = parseWholeNumber(text);
     const nextTotal = result.value !== null ? computeTotal(result.value, tallyCount) : null;
-    onChange({
+    emit({
       verified_whole: result.value,
       verified_total: nextTotal,
       was_edited: result.value !== entry.ocr_whole,
@@ -59,7 +65,7 @@ export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicat
 
   function commitTally(value: QuarterTally) {
     const nextTotal = parsedWhole.value !== null ? computeTotal(parsedWhole.value, value) : null;
-    onChange({
+    emit({
       verified_tally_count: value,
       verified_total: nextTotal,
       was_edited: value !== entry.ocr_tally_count,
@@ -111,7 +117,7 @@ export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicat
               villageId={villageId}
               rawOcrName={entry.raw_ocr.rawName}
               selectedFarmerId={entry.verified_farmer_id}
-              onSelect={(farmerId) => onChange({ verified_farmer_id: farmerId, was_edited: farmerId !== entry.ocr_matched_farmer_id })}
+              onSelect={(farmerId) => emit({ verified_farmer_id: farmerId, was_edited: farmerId !== entry.ocr_matched_farmer_id })}
             />
           </div>
 
@@ -159,7 +165,7 @@ export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicat
             size="sm"
             variant={entry.reviewState === 'approved' ? 'success' : 'secondary'}
             disabled={!entry.verified_farmer_id || total === null}
-            onClick={() => onChange({ reviewState: 'approved', verifiedAt: Date.now() })}
+            onClick={() => emit({ reviewState: 'approved', verifiedAt: Date.now() })}
           >
             <Check className="h-3.5 w-3.5" />
             Approve
@@ -168,7 +174,7 @@ export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicat
             type="button"
             size="sm"
             variant={entry.reviewState === 'needs_edit' ? 'primary' : 'secondary'}
-            onClick={() => onChange({ reviewState: 'needs_edit' })}
+            onClick={() => emit({ reviewState: 'needs_edit' })}
           >
             <Pencil className="h-3.5 w-3.5" />
             Needs edit
@@ -177,7 +183,7 @@ export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicat
             type="button"
             size="sm"
             variant={entry.reviewState === 'rejected' ? 'danger' : 'secondary'}
-            onClick={() => onChange({ reviewState: 'rejected' })}
+            onClick={() => emit({ reviewState: 'rejected' })}
           >
             <Ban className="h-3.5 w-3.5" />
             Reject
@@ -188,4 +194,4 @@ export function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicat
       {rowImageUrl && <ImageZoomModal open={zoomOpen} onClose={() => setZoomOpen(false)} src={rowImageUrl} />}
     </div>
   );
-}
+});

@@ -37,7 +37,11 @@ export interface SlipBatch {
   villageName: string;
   collectionDate: string; // YYYY-MM-DD
   deliverySession: 'morning' | 'evening';
-  imageBlob: Blob;
+  // Cleared once the batch finishes syncing (see syncEngine.ts) — the
+  // verified farmer/quantity data on each entry is what matters after
+  // that, and raw_ocr already preserves the audit trail. Keeping the image
+  // around indefinitely would grow IndexedDB storage with no cleanup path.
+  imageBlob?: Blob;
   thumbnailBlob?: Blob;
   status: SlipBatchStatus;
   createdAt: number;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { Camera, ImagePlus, Send, CheckCheck, AlertTriangle } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
@@ -59,17 +59,25 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   const [recording, setRecording] = useState(false);
   const [ocrPackMissing, setOcrPackMissing] = useState(false);
 
-  const roster: FarmerRosterEntry[] = farmers
-    .filter((f) => f.isActive)
-    .map((f) => ({
-      id: f.id,
-      name_hi: f.name,
-      village: villageName,
-      villageId,
-      aliases: [],
-      isActive: f.isActive,
-      updatedAt: new Date().toISOString(),
-    }));
+  // Stable reference across renders — without this, every row's
+  // FarmerCombobox treats "roster" as new on every keystroke anywhere in
+  // the batch (its own memoization is keyed on this array) and re-runs
+  // fuzzy matching against the whole village needlessly.
+  const roster: FarmerRosterEntry[] = useMemo(
+    () =>
+      farmers
+        .filter((f) => f.isActive)
+        .map((f) => ({
+          id: f.id,
+          name_hi: f.name,
+          village: villageName,
+          villageId,
+          aliases: [],
+          isActive: f.isActive,
+          updatedAt: new Date().toISOString(),
+        })),
+    [farmers, villageName, villageId],
+  );
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -161,9 +169,11 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     }
   }
 
-  function handleEntryChange(entryId: string, patch: Partial<SlipEntry>) {
+  // Stable across renders so SlipEntryRow's React.memo can actually skip
+  // re-rendering rows that aren't the one being edited.
+  const handleEntryChange = useCallback((entryId: string, patch: Partial<SlipEntry>) => {
     setEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, ...patch } : e)));
-  }
+  }, []);
 
   function handleBulkApproveHighConfidence() {
     setEntries((prev) =>
@@ -302,7 +312,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
                 roster={roster}
                 villageId={villageId}
                 isDuplicateFarmer={!!entry.verified_farmer_id && (farmerIdCounts.get(entry.verified_farmer_id) ?? 0) > 1}
-                onChange={(patch) => handleEntryChange(entry.id, patch)}
+                onChange={handleEntryChange}
               />
             ))}
           </div>

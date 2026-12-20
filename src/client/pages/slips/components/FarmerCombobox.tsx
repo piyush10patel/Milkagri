@@ -37,10 +37,14 @@ export function FarmerCombobox({
   );
 
   const suggestions = useMemo(() => {
+    // Nothing is shown until the dropdown is actually open, so this never
+    // runs on mount or on an unrelated parent re-render — only when the
+    // user is actually looking at this row's suggestions.
+    if (!open) return [];
     const term = query.trim() || rawOcrName;
     if (!term) return roster.filter((f) => f.villageId === villageId).slice(0, 8);
     return matchFarmer(term, roster, { villageId, minScore: 0.15, limit: 8 }).map((m) => m.farmer);
-  }, [query, rawOcrName, roster, villageId]);
+  }, [open, query, rawOcrName, roster, villageId]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {

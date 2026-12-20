@@ -285,14 +285,16 @@ export default function SlipIngestPage() {
     }
   }
 
-  async function handleEntryChange(entryId: string, patch: Partial<SlipEntry>) {
+  // Stable across renders so SlipEntryRow's React.memo can skip rows that
+  // aren't the one being edited (see SlipEntryRow.tsx).
+  const handleEntryChange = useCallback(async (entryId: string, patch: Partial<SlipEntry>) => {
     const updated = await updateSlipEntry(entryId, {
       ...patch,
       verifiedBy: patch.reviewState ? user?.id ?? null : undefined,
     });
     if (!updated) return;
     setEntries((prev) => prev.map((e) => (e.id === entryId ? updated : e)));
-  }
+  }, [user?.id]);
 
   async function handleBulkApproveHighConfidence() {
     const updates = entries.filter(

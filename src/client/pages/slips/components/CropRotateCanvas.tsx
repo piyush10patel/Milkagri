@@ -29,30 +29,57 @@ const DEFAULT_BOX: CropBox = { x: 0.05, y: 0.05, width: 0.9, height: 0.9 };
 export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const imageRef = useRef<HTMLImageElement | null>(null);
+  const imageRef = useRef<ImageBitmap | null>(null);
   const dragRef = useRef<{ handle: DragHandle; startX: number; startY: number; box: CropBox } | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   const [quickRotation, setQuickRotation] = useState(0); // 0 | 90 | 180 | 270
   const [fineRotation, setFineRotation] = useState(0); // -15..15, deskew
   const [box, setBox] = useState<CropBox>(DEFAULT_BOX);
   const [renderSize, setRenderSize] = useState({ width: 0, height: 0 });
 
-  // Load the source image once.
-  useEffect(() => {
-    const url = URL.createObjectURL(imageBlob);
-    const img = new Image();
-    img.onload = () => {
-      imageRef.current = img;
+  // Coalesces redraws to once per animation frame. Needed because the
+  // deskew slider fires onChange continuously while dragging — without
+  // this, every tick triggers an immediate full-canvas redraw and can
+  // visibly drop frames on a mid-range Android.
+  function scheduleDraw() {
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
       draw();
+    });
+  }
+
+  // Decode the source image once, capped at a sane preview resolution.
+  // createImageBitmap's resize happens during decode (hardware-accelerated
+  // where available) instead of decoding a full 12MP camera photo (~48MB
+  // of raw pixels) and only then drawing it small — a real OOM risk on a
+  // low-RAM Android device. 1600px is comfortably more than OCR needs.
+  useEffect(() => {
+    let cancelled = false;
+    let bitmap: ImageBitmap | null = null;
+    createImageBitmap(imageBlob, { resizeWidth: 1600, resizeQuality: 'medium' }).then((result) => {
+      if (cancelled) {
+        result.close();
+        return;
+      }
+      bitmap = result;
+      imageRef.current = result;
+      scheduleDraw();
+    });
+    return () => {
+      cancelled = true;
+      bitmap?.close();
     };
-    img.src = url;
-    return () => URL.revokeObjectURL(url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageBlob]);
 
   // Redraw whenever rotation changes.
   useEffect(() => {
-    draw();
+    scheduleDraw();
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quickRotation, fineRotation]);
 
@@ -157,7 +184,7 @@ export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateC
 
     cropCanvas.toBlob((blob) => {
       if (blob) onConfirm(blob);
-    }, 'image/png');
+    }, 'image/jpeg', 0.85);
   }
 
   return (

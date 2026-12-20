@@ -102,7 +102,7 @@ export function SlipReviewQueue({
             roster={roster}
             villageId={batch.villageId}
             isDuplicateFarmer={!!entry.verified_farmer_id && (farmerIdCounts.get(entry.verified_farmer_id) ?? 0) > 1}
-            onChange={(patch) => onEntryChange(entry.id, patch)}
+            onChange={onEntryChange}
           />
         ))}
       </div>

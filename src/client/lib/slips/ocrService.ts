@@ -8,6 +8,7 @@
 
 import { createWorker, type Worker } from 'tesseract.js';
 import { parseSlipRow, type ParsedSlipRow } from './numeralParser';
+import { measureAsync } from '@/lib/perfMonitor';
 
 const OCR_BASE_PATH = '/ocr';
 const LANG = 'hin';
@@ -151,25 +152,27 @@ export async function recognizeSlipRow(image: Blob): Promise<OcrRowResult> {
 
 /** Splits a full-slip OCR text block into one result per non-blank line. */
 export async function recognizeSlipImage(image: Blob): Promise<OcrRowResult[]> {
-  const worker = await getWorker();
-  const { data } = await worker.recognize(image);
+  return measureAsync('ocr_duration', async () => {
+    const worker = await getWorker();
+    const { data } = await worker.recognize(image);
 
-  const lines = data.text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
+    const lines = data.text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
 
-  return lines.map((line) => {
-    const { name, whole, tally } = splitSlipLine(line);
-    const parsed = parseSlipRow(whole, tally);
-    return {
-      rawText: line,
-      rawName: name,
-      rawWhole: whole,
-      rawTally: tally,
-      confidence: data.confidence,
-      parsed,
-    };
+    return lines.map((line) => {
+      const { name, whole, tally } = splitSlipLine(line);
+      const parsed = parseSlipRow(whole, tally);
+      return {
+        rawText: line,
+        rawName: name,
+        rawWhole: whole,
+        rawTally: tally,
+        confidence: data.confidence,
+        parsed,
+      };
+    });
   });
 }
 

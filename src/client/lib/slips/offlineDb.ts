@@ -9,6 +9,7 @@
 //  - sync_queue:      ordered, idempotent upload queue with retry bookkeeping
 
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { measureAsync } from '@/lib/perfMonitor';
 import type { FarmerRosterEntry, RosterMeta, SlipBatch, SlipEntry, SyncQueueItem } from './types';
 
 const DB_NAME = 'milkagri-slips';
@@ -71,21 +72,30 @@ function getDb(): Promise<IDBPDatabase<SlipsDBSchema>> {
 export async function replaceFarmerRoster(farmers: FarmerRosterEntry[]): Promise<void> {
   const db = await getDb();
   const tx = db.transaction(['farmers_roster', 'roster_meta'], 'readwrite');
-  await tx.objectStore('farmers_roster').clear();
-  for (const farmer of farmers) {
-    await tx.objectStore('farmers_roster').put(farmer);
-  }
-  await tx.objectStore('roster_meta').put({
-    id: 'meta',
-    syncedAt: Date.now(),
-    farmerCount: farmers.length,
-  });
-  await tx.done;
+  const rosterStore = tx.objectStore('farmers_roster');
+  // Fire every request immediately and await once at the end — IndexedDB
+  // processes requests within a transaction in the order they were made,
+  // so this clear-then-puts ordering is preserved without needing to
+  // await between them. Awaiting each one individually in a loop (the
+  // previous shape here) serializes what should be one batched write, and
+  // risks the transaction auto-committing early on stricter engines.
+  await Promise.all([
+    rosterStore.clear(),
+    ...farmers.map((farmer) => rosterStore.put(farmer)),
+    tx.objectStore('roster_meta').put({
+      id: 'meta',
+      syncedAt: Date.now(),
+      farmerCount: farmers.length,
+    }),
+    tx.done,
+  ]);
 }
 
 export async function getAllFarmers(): Promise<FarmerRosterEntry[]> {
-  const db = await getDb();
-  return db.getAll('farmers_roster');
+  return measureAsync('idb_query', async () => {
+    const db = await getDb();
+    return db.getAll('farmers_roster');
+  });
 }
 
 export async function getFarmersByVillage(villageId: string): Promise<FarmerRosterEntry[]> {
@@ -148,12 +158,15 @@ export async function updateSlipBatch(
 export async function deleteSlipBatch(id: string): Promise<void> {
   const db = await getDb();
   const tx = db.transaction(['slip_batches', 'slip_entries', 'sync_queue'], 'readwrite');
-  await tx.objectStore('slip_batches').delete(id);
+  // The key lookup has to resolve before we know which entries to delete —
+  // that's a genuine data dependency, not the thing to avoid. Once we have
+  // the keys, every delete fires together and we await once at the end.
   const entries = await tx.objectStore('slip_entries').index('by-batch').getAllKeys(id);
-  for (const entryId of entries) {
-    await tx.objectStore('slip_entries').delete(entryId);
-  }
-  await tx.done;
+  await Promise.all([
+    tx.objectStore('slip_batches').delete(id),
+    ...entries.map((entryId) => tx.objectStore('slip_entries').delete(entryId)),
+    tx.done,
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -163,10 +176,7 @@ export async function deleteSlipBatch(id: string): Promise<void> {
 export async function putSlipEntries(entries: SlipEntry[]): Promise<void> {
   const db = await getDb();
   const tx = db.transaction('slip_entries', 'readwrite');
-  for (const entry of entries) {
-    await tx.store.put(entry);
-  }
-  await tx.done;
+  await Promise.all([...entries.map((entry) => tx.store.put(entry)), tx.done]);
 }
 
 export async function listEntriesForBatch(batchId: string): Promise<SlipEntry[]> {
