@@ -1,0 +1,272 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { ScanLine } from 'lucide-react';
+import { api } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
+import { cn } from '@/lib/cn';
+
+type DeliverySession = 'morning' | 'evening';
+
+interface Village {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+interface FarmerRow {
+  farmerId: string;
+  farmerName: string;
+  villageId: string;
+  isActive: boolean;
+  morningQuantity: number;
+  eveningQuantity: number;
+}
+
+interface MilkCollectionSummary {
+  date: string;
+  villages: Village[];
+  farmerRows: FarmerRow[];
+}
+
+function todayStr(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function defaultSession(): DeliverySession {
+  return new Date().getHours() < 14 ? 'morning' : 'evening';
+}
+
+/**
+ * The collection agent's direct landing view for milk collection — no date
+ * picker, no admin filters, just their own assigned village(s) with a
+ * Name | Morning | Evening | Total entry table. Saving one farmer's
+ * quantity only updates that row locally; it never triggers a full
+ * query invalidation, so the list doesn't visibly "refresh" after every
+ * entry the way the admin-facing detail page used to.
+ */
+export default function AgentVillageCollectionPage() {
+  const { toast } = useToast();
+  const date = todayStr();
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['milk-collections', date],
+    queryFn: () => api.get<MilkCollectionSummary>(`/api/v1/milk-collections?date=${date}`),
+  });
+
+  const villages = useMemo(() => (data?.villages ?? []).filter((v) => v.isActive), [data]);
+  const [selectedVillageId, setSelectedVillageId] = useState('');
+  const [session, setSession] = useState<DeliverySession>(defaultSession());
+  const [savingId, setSavingId] = useState<string | null>(null);
+
+  // Local, editable mirror of each farmer's quantities. Seeded from the
+  // server response once, then only ever patched for the single row being
+  // saved — the table never re-derives itself from a fresh fetch after a
+  // save, which is what made every entry feel like a full page refresh.
+  const [localRows, setLocalRows] = useState<Record<string, { morning: string; evening: string }>>({});
+
+  useEffect(() => {
+    if (villages.length > 0 && !villages.some((v) => v.id === selectedVillageId)) {
+      setSelectedVillageId(villages[0].id);
+    }
+  }, [villages, selectedVillageId]);
+
+  useEffect(() => {
+    if (!data) return;
+    const next: Record<string, { morning: string; evening: string }> = {};
+    for (const row of data.farmerRows) {
+      next[row.farmerId] = {
+        morning: row.morningQuantity > 0 ? String(row.morningQuantity) : '',
+        evening: row.eveningQuantity > 0 ? String(row.eveningQuantity) : '',
+      };
+    }
+    setLocalRows(next);
+  }, [data]);
+
+  const farmerRows = useMemo(
+    () =>
+      (data?.farmerRows ?? [])
+        .filter((row) => row.villageId === selectedVillageId && row.isActive)
+        .sort((a, b) => a.farmerName.localeCompare(b.farmerName)),
+    [data, selectedVillageId],
+  );
+
+  function updateLocal(farmerId: string, field: DeliverySession, value: string) {
+    setLocalRows((prev) => ({ ...prev, [farmerId]: { ...prev[farmerId], [field]: value } }));
+  }
+
+  async function saveEntry(farmerId: string, rawValue: string) {
+    const trimmed = rawValue.trim();
+    if (!trimmed) return;
+    const quantity = Number(trimmed);
+    if (!Number.isFinite(quantity) || quantity <= 0) return;
+
+    setSavingId(farmerId);
+    try {
+      await api.post('/api/v1/milk-collections', {
+        villageId: selectedVillageId,
+        farmerId,
+        collectionDate: date,
+        deliverySession: session,
+        quantity,
+      });
+    } catch (err: any) {
+      toast('error', 'Failed to save', err.message || 'Could not save this entry — try again.');
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  function handleBlur(farmerId: string) {
+    return (e: React.FocusEvent<HTMLInputElement>) => saveEntry(farmerId, e.target.value);
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') e.currentTarget.blur();
+  }
+
+  if (isLoading) {
+    return <p className="text-sm text-gray-500">Loading your assigned villages…</p>;
+  }
+
+  if (error) {
+    return <p className="text-sm text-red-600">Failed to load your assigned villages.</p>;
+  }
+
+  if (villages.length === 0) {
+    return (
+      <div className="rounded-lg border border-gray-200 bg-white p-8 text-center">
+        <p className="text-sm font-medium text-gray-900">No village assigned yet</p>
+        <p className="mt-1 text-sm text-gray-500">Ask an admin to assign you a milk collection route.</p>
+      </div>
+    );
+  }
+
+  const selectedVillage = villages.find((v) => v.id === selectedVillageId) ?? villages[0];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-gray-900">{selectedVillage.name}</h1>
+          <p className="text-sm text-gray-500">{date}</p>
+        </div>
+        <Link
+          to={`/milk-collections/${selectedVillage.id}?date=${date}`}
+          className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          <ScanLine className="h-4 w-4" />
+          Ingest AI / full detail
+        </Link>
+      </div>
+
+      {villages.length > 1 && (
+        <div className="flex flex-wrap gap-2">
+          {villages.map((village) => (
+            <button
+              key={village.id}
+              type="button"
+              onClick={() => setSelectedVillageId(village.id)}
+              className={cn(
+                'rounded-full border px-4 py-1.5 text-sm font-medium',
+                village.id === selectedVillageId
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50',
+              )}
+            >
+              {village.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden" role="tablist" aria-label="Shift">
+        {(['morning', 'evening'] as const).map((s, i) => (
+          <button
+            key={s}
+            type="button"
+            role="tab"
+            aria-selected={session === s}
+            onClick={() => setSession(s)}
+            className={cn(
+              'px-5 py-2 text-sm font-medium capitalize',
+              i > 0 && 'border-l border-gray-300',
+              session === s ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50',
+            )}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+
+      <div className="rounded-lg border border-gray-200 bg-white overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-gray-200">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">Name</th>
+                <th className="px-4 py-3 text-right text-xs font-medium uppercase text-gray-500">Morning</th>
+                <th className="px-4 py-3 text-right text-xs font-medium uppercase text-gray-500">Evening</th>
+                <th className="px-4 py-3 text-right text-xs font-medium uppercase text-gray-500">Total</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-200">
+              {farmerRows.map((row) => {
+                const local = localRows[row.farmerId] ?? { morning: '', evening: '' };
+                const total = (Number(local.morning) || 0) + (Number(local.evening) || 0);
+                return (
+                  <tr key={row.farmerId} className="hover:bg-gray-50">
+                    <td className="px-4 py-2.5 text-sm text-gray-900">{row.farmerName}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      {session === 'morning' ? (
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={local.morning}
+                          onChange={(e) => updateLocal(row.farmerId, 'morning', e.target.value)}
+                          onBlur={handleBlur(row.farmerId)}
+                          onKeyDown={handleKeyDown}
+                          placeholder="0.000"
+                          className="w-24 rounded-md border border-gray-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                        />
+                      ) : (
+                        <span className="font-mono text-sm text-gray-700">{local.morning || '—'}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {session === 'evening' ? (
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={local.evening}
+                          onChange={(e) => updateLocal(row.farmerId, 'evening', e.target.value)}
+                          onBlur={handleBlur(row.farmerId)}
+                          onKeyDown={handleKeyDown}
+                          placeholder="0.000"
+                          className="w-24 rounded-md border border-gray-300 px-2 py-1 text-right font-mono text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                        />
+                      ) : (
+                        <span className="font-mono text-sm text-gray-700">{local.evening || '—'}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono text-sm font-semibold text-gray-900">
+                      {total > 0 ? total.toFixed(3) : '—'}
+                      {savingId === row.farmerId && <span className="ml-2 text-xs font-normal text-blue-500">Saving…</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+              {farmerRows.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-4 py-8 text-center text-sm text-gray-500">
+                    No farmers in this village yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

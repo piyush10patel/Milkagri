@@ -95,7 +95,14 @@ export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateC
     const sourceH = swapDimensions ? img.width : img.height;
 
     const maxW = container.clientWidth;
-    const scale = Math.min(1, maxW / sourceW);
+    // Bounding by width alone let a tall/long slip photo render far taller
+    // than the screen. The container has touch-action:none (needed so a
+    // crop-handle drag doesn't also scroll the page) — when the canvas fills
+    // the whole viewport, there's no touchable surface left to scroll from,
+    // so the confirm button below it becomes unreachable on a small device.
+    // Capping by available height too keeps the canvas from ever doing that.
+    const maxH = window.innerHeight * 0.45;
+    const scale = Math.min(1, maxW / sourceW, maxH / sourceH);
     const renderW = Math.round(sourceW * scale);
     const renderH = Math.round(sourceH * scale);
 
@@ -215,45 +222,60 @@ export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateC
         </div>
       </div>
 
-      <div ref={containerRef} className="relative mx-auto w-full max-w-xl bg-neutral-900 rounded-lg overflow-hidden touch-none">
-        <canvas ref={canvasRef} className="block w-full h-auto" />
-        {renderSize.width > 0 && (
-          <div
-            className="absolute border-2 border-primary-400 bg-primary-400/10 cursor-move"
-            style={{
-              left: `${box.x * 100}%`,
-              top: `${box.y * 100}%`,
-              width: `${box.width * 100}%`,
-              height: `${box.height * 100}%`,
-            }}
-            onPointerDown={handlePointerDown('move')}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-          >
-            {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
-              <div
-                key={corner}
-                onPointerDown={handlePointerDown(corner)}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
-                className="absolute h-4 w-4 rounded-full bg-primary-500 border-2 border-white shadow"
-                style={{
-                  left: corner.includes('w') ? -8 : undefined,
-                  right: corner.includes('e') ? -8 : undefined,
-                  top: corner.includes('n') ? -8 : undefined,
-                  bottom: corner.includes('s') ? -8 : undefined,
-                  cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
-                }}
-              />
-            ))}
-          </div>
-        )}
+      {/* Outer wrapper is the stable width budget draw() measures against —
+          its size never depends on the image's aspect ratio, so capping the
+          canvas by height (above) can never create a measurement feedback
+          loop. The inner wrapper is sized to the canvas's actual rendered
+          pixels, so the crop overlay (positioned as % of it) stays aligned
+          with the image even when height-capping makes the canvas narrower
+          than the outer budget. */}
+      <div ref={containerRef} className="mx-auto w-full max-w-xl">
+        <div
+          className="relative mx-auto bg-neutral-900 rounded-lg overflow-hidden touch-none"
+          style={renderSize.width > 0 ? { width: renderSize.width, height: renderSize.height, maxWidth: '100%' } : undefined}
+        >
+          <canvas ref={canvasRef} className="block" />
+          {renderSize.width > 0 && (
+            <div
+              className="absolute border-2 border-primary-400 bg-primary-400/10 cursor-move"
+              style={{
+                left: `${box.x * 100}%`,
+                top: `${box.y * 100}%`,
+                width: `${box.width * 100}%`,
+                height: `${box.height * 100}%`,
+              }}
+              onPointerDown={handlePointerDown('move')}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+            >
+              {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                <div
+                  key={corner}
+                  onPointerDown={handlePointerDown(corner)}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  className="absolute h-4 w-4 rounded-full bg-primary-500 border-2 border-white shadow"
+                  style={{
+                    left: corner.includes('w') ? -8 : undefined,
+                    right: corner.includes('e') ? -8 : undefined,
+                    top: corner.includes('n') ? -8 : undefined,
+                    bottom: corner.includes('s') ? -8 : undefined,
+                    cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       <p className="text-xs text-neutral-500 text-center">
         Drag the corners to trim borders, then rotate/deskew so rows read horizontally.
       </p>
 
-      <div className="flex justify-end gap-2">
+      {/* Sticky within the modal's own scroll container as a second safety
+          net — even if content above is taller than expected, the confirm
+          action is never more than a glance away. */}
+      <div className="sticky bottom-0 -mx-6 -mb-4 flex justify-end gap-2 border-t border-neutral-100 bg-white/95 backdrop-blur-sm px-6 py-3">
         <Button type="button" variant="secondary" onClick={onCancel}>
           <X className="h-4 w-4" />
           Cancel

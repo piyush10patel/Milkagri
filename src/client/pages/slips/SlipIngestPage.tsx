@@ -4,6 +4,7 @@ import { FileWarning } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Modal } from '@/components/ui/modal';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
@@ -466,18 +467,15 @@ export default function SlipIngestPage() {
         </div>
       </div>
 
-      {pendingCaptureFile && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl p-5 w-full max-w-2xl">
-            <h2 className="text-base font-semibold text-neutral-900 mb-3">Crop &amp; rotate</h2>
-            <CropRotateCanvas
-              imageBlob={pendingCaptureFile}
-              onConfirm={handleCropConfirm}
-              onCancel={() => setPendingCaptureFile(null)}
-            />
-          </div>
-        </div>
-      )}
+      <Modal open={!!pendingCaptureFile} onClose={() => setPendingCaptureFile(null)} title="Crop & rotate" size="lg">
+        {pendingCaptureFile && (
+          <CropRotateCanvas
+            imageBlob={pendingCaptureFile}
+            onConfirm={handleCropConfirm}
+            onCancel={() => setPendingCaptureFile(null)}
+          />
+        )}
+      </Modal>
     </div>
   );
 }

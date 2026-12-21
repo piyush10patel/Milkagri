@@ -21,6 +21,7 @@ const OrderMilkSummaryPage = React.lazy(() => import('@/pages/orders/OrderMilkSu
 const MilkCollectionPage = React.lazy(() => import('@/pages/milk-collections/MilkCollectionPage'));
 const VillageCollectionDetailPage = React.lazy(() => import('@/pages/milk-collections/VillageCollectionDetailPage'));
 const VillageCollectionsOverviewPage = React.lazy(() => import('@/pages/milk-collections/VillageCollectionsOverviewPage'));
+const AgentVillageCollectionPage = React.lazy(() => import('@/pages/milk-collections/AgentVillageCollectionPage'));
 const CollectionRoutesPage = React.lazy(() => import('@/pages/milk-collections/CollectionRoutesPage'));
 const FarmerMilkReportPage = React.lazy(() => import('@/pages/milk-collections/FarmerMilkReportPage'));
 const TotalCollectionsPage = React.lazy(() => import('@/pages/milk-collections/TotalCollectionsPage'));
@@ -96,6 +97,19 @@ function RequireAgentAssignment({ type, children }: { type: AgentAssignmentType;
   return children;
 }
 
+/**
+ * A collection agent's "Milk Collection" destination is a direct, filter-
+ * free view of their own assigned village(s) (AgentVillageCollectionPage) —
+ * admins/super_admin/billing_staff keep the existing org-wide overview with
+ * its date picker and village management, which a field agent doesn't need
+ * and shouldn't be scoped-away-from-everything-else by.
+ */
+function MilkCollectionsLanding() {
+  const { user } = useAuth();
+  if (user?.role === 'delivery_agent') return <AgentVillageCollectionPage />;
+  return <VillageCollectionsOverviewPage />;
+}
+
 
 declare const __BUILD_TIME__: string;
 
@@ -138,7 +152,7 @@ export default function App() {
           <Route path="subscriptions/:id/edit" element={<SubscriptionFormPage />} />
           <Route path="orders" element={<DailyOperationsPage />} />
           <Route path="orders/summary" element={<OrderMilkSummaryPage />} />
-          <Route path="milk-collections" element={<RequireAgentAssignment type="collection"><VillageCollectionsOverviewPage /></RequireAgentAssignment>} />
+          <Route path="milk-collections" element={<RequireAgentAssignment type="collection"><MilkCollectionsLanding /></RequireAgentAssignment>} />
           <Route path="milk-collections/routes" element={<CollectionRoutesPage />} />
           <Route path="milk-collections/farmer-report" element={<FarmerMilkReportPage />} />
           <Route path="milk-collections/totals" element={<TotalCollectionsPage />} />
