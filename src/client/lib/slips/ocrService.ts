@@ -11,14 +11,18 @@ import { parseSlipRow, type ParsedSlipRow } from './numeralParser';
 import { measureAsync } from '@/lib/perfMonitor';
 
 const OCR_BASE_PATH = '/ocr';
-const LANG = 'hin';
+// Slips are printed/handwritten in a mix of Devanagari and Latin script (farmer
+// names are sometimes written in English) — loading both trained models lets
+// Tesseract recognize either per line without the agent picking a mode.
+const LANGS = ['hin', 'eng'];
+const LANG = LANGS.join('+');
 
 /** Public asset paths the service worker's runtime-caching rule targets. See vite.config.ts. */
 export const OCR_PACK_URLS = [
   `${OCR_BASE_PATH}/worker.min.js`,
   `${OCR_BASE_PATH}/tesseract-core-simd-lstm.wasm.js`,
   `${OCR_BASE_PATH}/tesseract-core-simd-lstm.wasm`,
-  `${OCR_BASE_PATH}/${LANG}.traineddata`,
+  ...LANGS.map((lang) => `${OCR_BASE_PATH}/${lang}.traineddata`),
 ];
 
 let workerPromise: Promise<Worker> | null = null;
