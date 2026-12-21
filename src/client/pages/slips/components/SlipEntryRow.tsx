@@ -96,6 +96,12 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
         {entry.was_edited && <Badge variant="info" size="sm">Edited from OCR</Badge>}
       </div>
 
+      {entry.reviewState === 'rejected' && total === 0 && (
+        <p className="rounded-md bg-neutral-100 px-2.5 py-1.5 text-xs text-neutral-600">
+          No milk on this row (0 L) — skipped. Fix the number if that's wrong.
+        </p>
+      )}
+
       {entry.syncStatus === 'failed' && entry.syncError && (
         <p className="rounded-md bg-danger-50 px-2.5 py-1.5 text-xs text-danger-700">
           <AlertTriangle className="h-3 w-3 inline mr-1" />

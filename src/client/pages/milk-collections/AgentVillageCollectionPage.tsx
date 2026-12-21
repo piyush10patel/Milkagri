@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ScanLine } from 'lucide-react';
+import { Lock, ScanLine } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import { IngestAiModal } from './IngestAiModal';
@@ -29,10 +29,14 @@ interface MilkCollectionSummary {
   date: string;
   villages: Village[];
   farmerRows: FarmerRow[];
+  editWindow?: { today: string; firstOpenDate: string; days: number; locked: boolean };
 }
 
+/** Today's date on this device's own clock (not UTC, which is a day behind before 5:30 am IST). */
 function todayStr(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 function defaultSession(): DeliverySession {
@@ -40,8 +44,9 @@ function defaultSession(): DeliverySession {
 }
 
 /**
- * The collection agent's direct landing view for milk collection — no date
- * picker, no admin filters, just their own assigned village(s) with a
+ * The collection agent's direct landing view for milk collection — a date
+ * picker limited to the editable window (today and the 6 days before; older
+ * days are locked for billing), no admin filters, just their own assigned village(s) with a
  * Name | Morning | Evening | Total entry table. Saving one farmer's
  * quantity only updates that row locally; it never triggers a full
  * query invalidation, so the list doesn't visibly "refresh" after every
@@ -49,7 +54,7 @@ function defaultSession(): DeliverySession {
  */
 export default function AgentVillageCollectionPage() {
   const { toast } = useToast();
-  const date = todayStr();
+  const [date, setDate] = useState(todayStr);
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['milk-collections', date],
@@ -86,6 +91,9 @@ export default function AgentVillageCollectionPage() {
     setLocalRows(next);
   }, [data]);
 
+  const editWindow = data?.date === date ? data.editWindow : undefined;
+  const locked = editWindow?.locked ?? false;
+
   const farmerRows = useMemo(
     () =>
       (data?.farmerRows ?? [])
@@ -103,6 +111,7 @@ export default function AgentVillageCollectionPage() {
     if (!trimmed) return;
     const quantity = Number(trimmed);
     if (!Number.isFinite(quantity) || quantity <= 0) return;
+    if (locked) return;
 
     setSavingId(farmerId);
     try {
@@ -152,12 +161,29 @@ export default function AgentVillageCollectionPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-gray-900">{selectedVillage.name}</h1>
-          <p className="text-sm text-gray-500">{date}</p>
+          <label className="mt-1 flex items-center gap-2 text-sm text-gray-500">
+            Date
+            <input
+              type="date"
+              value={date}
+              min={editWindow?.firstOpenDate}
+              max={editWindow?.today ?? todayStr()}
+              onChange={(e) => e.target.value && setDate(e.target.value)}
+              className="rounded-md border border-gray-300 px-2 py-1 text-sm text-gray-900 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-200"
+            />
+            {date !== (editWindow?.today ?? todayStr()) && (
+              <button type="button" onClick={() => setDate(editWindow?.today ?? todayStr())} className="text-blue-600 hover:underline">
+                Today
+              </button>
+            )}
+          </label>
+          <p className="mt-1 text-xs text-gray-400">You can enter or change the last 7 days. Older days are locked and go to billing.</p>
         </div>
         <button
           type="button"
           onClick={() => setIngestOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+          disabled={locked}
+          className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <ScanLine className="h-4 w-4" />
           Ingest AI
@@ -181,6 +207,13 @@ export default function AgentVillageCollectionPage() {
               {village.name}
             </button>
           ))}
+        </div>
+      )}
+
+      {locked && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>Entries for {date} are locked. They are more than 7 days old and have gone to billing. Ask an admin to correct them.</span>
         </div>
       )}
 
@@ -222,7 +255,7 @@ export default function AgentVillageCollectionPage() {
                   <tr key={row.farmerId} className="hover:bg-gray-50">
                     <td className="px-4 py-2.5 text-sm text-gray-900"><FarmerName name={row.farmerName} nameHi={row.farmerNameHi} /></td>
                     <td className="px-4 py-2.5 text-right">
-                      {session === 'morning' ? (
+                      {session === 'morning' && !locked ? (
                         <input
                           type="text"
                           inputMode="decimal"
@@ -238,7 +271,7 @@ export default function AgentVillageCollectionPage() {
                       )}
                     </td>
                     <td className="px-4 py-2.5 text-right">
-                      {session === 'evening' ? (
+                      {session === 'evening' && !locked ? (
                         <input
                           type="text"
                           inputMode="decimal"

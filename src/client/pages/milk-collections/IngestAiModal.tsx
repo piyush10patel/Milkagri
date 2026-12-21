@@ -277,7 +277,10 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   const highConfidenceCount = openEntries.filter(
     (e) => e.flags.length === 0 && e.ocr_matched_farmer_id !== null && (e.raw_ocr.confidence ?? 100) >= 70,
   ).length;
-  const allResolved = openEntries.length > 0 && openEntries.every((e) => e.reviewState !== 'pending');
+  // Recording only needs one approved row; rows left pending or marked for
+  // edit are simply not recorded (they can be typed into the table instead).
+  const notRecordedCount = openEntries.filter((e) => e.reviewState === 'pending' || e.reviewState === 'needs_edit').length;
+  const canRecord = approvedCount > 0 && !duplicateApproved;
   const failedCount = openEntries.filter((e) => e.syncStatus === 'failed').length;
 
   return (
@@ -446,9 +449,14 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
             ))}
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-neutral-100">
+            {approvedCount > 0 && notRecordedCount > 0 && (
+              <p className="mr-auto text-xs text-neutral-500">
+                {notRecordedCount} row{notRecordedCount === 1 ? '' : 's'} not approved won't be recorded.
+              </p>
+            )}
             <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-            <Button type="button" onClick={handleRecord} disabled={!allResolved || duplicateApproved || recording} loading={recording}>
+            <Button type="button" onClick={handleRecord} disabled={!canRecord || recording} loading={recording}>
               <Send className="h-4 w-4" />
               {savedInBatch > 0 ? `Retry (${approvedCount})` : `Record (${approvedCount} of ${entries.length})`}
             </Button>

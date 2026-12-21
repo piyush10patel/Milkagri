@@ -142,3 +142,21 @@ export const farmerMilkReportQuerySchema = z.object({
 
 export type AgentCollectionDashboardQuery = z.infer<typeof agentCollectionDashboardQuerySchema>;
 export type FarmerMilkReportQuery = z.infer<typeof farmerMilkReportQuerySchema>;
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Dates must be YYYY-MM-DD');
+
+/** Billing review/export: one date range (a month is just a range), at most a year. */
+export const billingCollectionsQuerySchema = z
+  .object({
+    startDate: isoDate,
+    endDate: isoDate,
+    villageId: z.string().uuid('Invalid village ID').optional(),
+    format: z.enum(['daily', 'farmer']).optional().default('daily'),
+  })
+  .refine((q) => q.endDate >= q.startDate, { message: 'The end date must be on or after the start date', path: ['endDate'] })
+  .refine((q) => (Date.parse(q.endDate) - Date.parse(q.startDate)) / 86_400_000 <= 366, {
+    message: 'Choose a range of one year or less',
+    path: ['endDate'],
+  });
+
+export type BillingCollectionsQuery = z.infer<typeof billingCollectionsQuerySchema>;

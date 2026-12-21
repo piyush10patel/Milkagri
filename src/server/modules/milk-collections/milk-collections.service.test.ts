@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 
 const mockRouteFindMany = vi.fn();
@@ -21,6 +21,7 @@ const mockRouteStopCreate = vi.fn();
 const mockRouteStopFarmerCreateMany = vi.fn();
 const mockMilkVehicleShiftLoadFindMany = vi.fn();
 const mockRouteCount = vi.fn();
+const mockMilkCollectionGroupBy = vi.fn();
 
 vi.mock('../../index.js', () => ({
   prisma: {
@@ -35,6 +36,7 @@ vi.mock('../../index.js', () => ({
     milkCollection: {
       findMany: (...args: any[]) => mockMilkCollectionFindMany(...args),
       upsert: (...args: any[]) => mockMilkCollectionUpsert(...args),
+      groupBy: (...args: any[]) => mockMilkCollectionGroupBy(...args),
     },
     villageIndividualCollection: {
       findMany: (...args: any[]) => mockVillageIndividualCollectionFindMany(...args),
@@ -64,7 +66,11 @@ vi.mock('../../index.js', () => ({
 }));
 
 import {
+  billingCsvRows,
+  firstOpenCollectionDate,
   getAgentCollectionDashboard,
+  getBillingCollections,
+  isCollectionDateLocked,
   getMilkCollectionSummary,
   hindiNameFromSlip,
   saveCollectionRouteStops,
@@ -73,6 +79,9 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Most fixtures use 4 Jun 2026; pin "today" (IST) to it so the 7-day lock doesn't refuse them.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-06-04T06:30:00Z'));
   mockUserFindUnique.mockResolvedValue({ id: 'agent-1', role: 'delivery_agent' });
   mockMilkCollectionFindMany.mockResolvedValue([]);
   mockVillageIndividualCollectionFindMany.mockResolvedValue([]);
@@ -95,6 +104,10 @@ beforeEach(() => {
     };
     return callback(tx);
   });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('getAgentCollectionDashboard', () => {
@@ -390,5 +403,132 @@ describe('getMilkCollectionSummary — agent scoping', () => {
     expect(summary.villages).toEqual([]);
     expect(summary.entries).toEqual([]);
     expect(summary.shiftTotals.total).toBe(0);
+  });
+});
+
+describe('7-day collection edit window', () => {
+  it('keeps today and the 6 days before it open, and locks anything older', () => {
+    expect(isCollectionDateLocked('2026-06-10', '2026-06-10')).toBe(false);
+    expect(isCollectionDateLocked('2026-06-04', '2026-06-10')).toBe(false);
+    expect(isCollectionDateLocked('2026-06-03', '2026-06-10')).toBe(true);
+    expect(firstOpenCollectionDate('2026-06-10')).toBe('2026-06-04');
+    expect(firstOpenCollectionDate('2026-03-03')).toBe('2026-02-25');
+  });
+
+  const entry = (collectionDate: string) => ({
+    villageId: 'village-1',
+    farmerId: 'farmer-1',
+    collectionDate,
+    deliverySession: 'morning' as const,
+    quantity: 2,
+  });
+
+  function arrangeSavableEntry() {
+    mockMilkCollectionRouteStopFindMany.mockResolvedValue([{ villageId: 'village-1', deliverySession: 'morning' }]);
+    mockFarmerFindUnique.mockResolvedValue({
+      id: 'farmer-1',
+      name: 'Asha',
+      villageId: 'village-1',
+      isActive: true,
+      village: { id: 'village-1', isActive: true },
+    });
+    mockMilkCollectionUpsert.mockResolvedValue({ id: 'collection-1', quantity: new Prisma.Decimal(2) });
+  }
+
+  it('refuses an agent saving a day more than 7 days old', async () => {
+    arrangeSavableEntry();
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    await expect(saveMilkCollection(entry('2026-05-28'), 'agent-1')).rejects.toThrow(/locked/);
+    expect(mockMilkCollectionUpsert).not.toHaveBeenCalled();
+  });
+
+  it('refuses billing staff too', async () => {
+    arrangeSavableEntry();
+    mockUserFindUnique.mockResolvedValue({ role: 'billing_staff' });
+    await expect(saveMilkCollection(entry('2026-05-28'), 'billing-1')).rejects.toThrow(/locked/);
+  });
+
+  it('lets an agent go back up to 6 days', async () => {
+    arrangeSavableEntry();
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    await expect(saveMilkCollection(entry('2026-05-29'), 'agent-1')).resolves.toMatchObject({ id: 'collection-1' });
+  });
+
+  it('lets an admin correct a locked day', async () => {
+    arrangeSavableEntry();
+    mockUserFindUnique.mockResolvedValue({ role: 'admin' });
+    await expect(saveMilkCollection(entry('2026-05-01'), 'admin-1')).resolves.toMatchObject({ id: 'collection-1' });
+  });
+
+  it('refuses a future date for everyone', async () => {
+    arrangeSavableEntry();
+    mockUserFindUnique.mockResolvedValue({ role: 'super_admin' });
+    await expect(saveMilkCollection(entry('2026-06-05'), 'admin-1')).rejects.toThrow(/future/);
+  });
+
+  it('uses the India date, not UTC, to decide what today is', async () => {
+    // 23:00 UTC on 3 Jun is already 4:30 am on 4 Jun in India.
+    vi.setSystemTime(new Date('2026-06-03T23:00:00Z'));
+    arrangeSavableEntry();
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    await expect(saveMilkCollection(entry('2026-06-04'), 'agent-1')).resolves.toMatchObject({ id: 'collection-1' });
+  });
+});
+
+describe('getBillingCollections', () => {
+  beforeEach(() => {
+    mockMilkCollectionGroupBy.mockResolvedValue([
+      // groupBy sums morning + evening into one figure per farmer per day.
+      { collectionDate: new Date('2026-06-03'), villageId: 'v1', farmerId: 'f2', _sum: { quantity: new Prisma.Decimal(5.5) } },
+      { collectionDate: new Date('2026-05-20'), villageId: 'v1', farmerId: 'f1', _sum: { quantity: new Prisma.Decimal(4.25) } },
+      { collectionDate: new Date('2026-06-03'), villageId: 'v1', farmerId: 'f1', _sum: { quantity: new Prisma.Decimal(3) } },
+      { collectionDate: new Date('2026-05-21'), villageId: 'v1', farmerId: 'f2', _sum: { quantity: new Prisma.Decimal(0) } },
+    ]);
+    mockFarmerFindMany.mockResolvedValue([
+      { id: 'f1', name: 'Ramlal', nameHi: 'रामलाल' },
+      { id: 'f2', name: 'Shyam', nameHi: null },
+    ]);
+    mockVillageFindMany.mockResolvedValue([{ id: 'v1', name: 'Rampur' }]);
+  });
+
+  it('groups by day, village and farmer with one combined total, and filters the range and village', async () => {
+    await getBillingCollections({ startDate: '2026-05-01', endDate: '2026-06-30', villageId: 'v1' });
+    expect(mockMilkCollectionGroupBy).toHaveBeenCalledWith({
+      by: ['collectionDate', 'villageId', 'farmerId'],
+      where: {
+        collectionDate: { gte: new Date('2026-05-01'), lte: new Date('2026-06-30') },
+        villageId: 'v1',
+      },
+      _sum: { quantity: true },
+    });
+  });
+
+  it('returns daily rows, per-farmer totals and marks days still open', async () => {
+    const result = await getBillingCollections({ startDate: '2026-05-01', endDate: '2026-06-30' });
+
+    expect(result.days.map((d) => [d.date, d.farmerName, d.totalQuantity, d.locked])).toEqual([
+      ['2026-05-20', 'Ramlal', 4.25, true],
+      ['2026-06-03', 'Ramlal', 3, false],
+      ['2026-06-03', 'Shyam', 5.5, false],
+    ]);
+    expect(result.farmers).toEqual([
+      expect.objectContaining({ farmerName: 'Ramlal', farmerNameHi: 'रामलाल', days: 2, totalQuantity: 7.25 }),
+      expect.objectContaining({ farmerName: 'Shyam', days: 1, totalQuantity: 5.5 }),
+    ]);
+    expect(result.totals).toEqual({ totalQuantity: 12.75, farmerCount: 2, dayCount: 2, openDayCount: 1 });
+    expect(result.firstOpenDate).toBe('2026-05-29');
+  });
+
+  it('exports totals only, with no morning or evening columns', async () => {
+    const result = await getBillingCollections({ startDate: '2026-05-01', endDate: '2026-06-30' });
+
+    const perFarmer = billingCsvRows(result, 'farmer');
+    expect(Object.keys(perFarmer[0])).toEqual(['Village', 'Farmer', 'Farmer (Hindi)', 'Days with milk', 'Total litres']);
+    expect(perFarmer.at(-1)).toMatchObject({ Village: 'TOTAL', 'Total litres': 12.75 });
+
+    const daily = billingCsvRows(result, 'daily');
+    expect(Object.keys(daily[0])).toEqual(['Date', 'Village', 'Farmer', 'Farmer (Hindi)', 'Total litres', 'Status']);
+    expect(daily[0]).toMatchObject({ Date: '2026-05-20', Status: 'Locked' });
+    expect(daily).toHaveLength(4);
   });
 });

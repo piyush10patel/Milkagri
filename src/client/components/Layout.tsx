@@ -67,6 +67,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Routes', to: '/routes', permission: 'routes', icon: <MapPin className="h-4 w-4" /> },
   { label: 'Live GPS', to: '/tracking/live-gps', permission: 'live_gps', icon: <Navigation className="h-4 w-4" /> },
   { label: 'Billing', to: '/billing', permission: 'billing', icon: <Receipt className="h-4 w-4" /> },
+  { label: 'Collection Billing', to: '/milk-collections/billing-review', permission: 'billing', icon: <Milk className="h-4 w-4" /> },
   { label: 'Payments', to: '/payments', permission: 'payments', icon: <CreditCard className="h-4 w-4" /> },
   { label: 'Reports', to: '/reports', permission: 'reports', icon: <BarChart3 className="h-4 w-4" /> },
   { label: 'Users', to: '/users', permission: 'users', icon: <UserCircle className="h-4 w-4" /> },

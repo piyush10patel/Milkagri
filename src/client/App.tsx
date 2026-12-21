@@ -25,6 +25,7 @@ const AgentVillageCollectionPage = React.lazy(() => import('@/pages/milk-collect
 const CollectionRoutesPage = React.lazy(() => import('@/pages/milk-collections/CollectionRoutesPage'));
 const FarmerMilkReportPage = React.lazy(() => import('@/pages/milk-collections/FarmerMilkReportPage'));
 const TotalCollectionsPage = React.lazy(() => import('@/pages/milk-collections/TotalCollectionsPage'));
+const BillingCollectionReviewPage = React.lazy(() => import('@/pages/milk-collections/BillingCollectionReviewPage'));
 const DeliveryManifestPage = React.lazy(() => import('@/pages/delivery/DeliveryManifestPage'));
 const RouteListPage = React.lazy(() => import('@/pages/routes/RouteListPage'));
 const RouteFormPage = React.lazy(() => import('@/pages/routes/RouteFormPage'));
@@ -149,6 +150,7 @@ export default function App() {
           <Route path="milk-collections/farmer-report" element={<FarmerMilkReportPage />} />
           <Route path="milk-collections/totals" element={<TotalCollectionsPage />} />
           <Route path="milk-collections/manage" element={<MilkCollectionPage />} />
+          <Route path="milk-collections/billing-review" element={<BillingCollectionReviewPage />} />
           <Route path="milk-collections/:villageId" element={<RequireAgentRole type="collection"><VillageCollectionDetailPage /></RequireAgentRole>} />
           <Route path="deliveries" element={<RequireAgentRole type="delivery"><DeliveryManifestPage /></RequireAgentRole>} />
           <Route path="routes" element={<RouteListPage />} />

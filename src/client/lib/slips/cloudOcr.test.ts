@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), postForm: vi.fn() } }));
 
-import { chooseFarmer, farmerHint, fixLookalikeDigits } from './cloudOcr';
+import { chooseFarmer, farmerHint, fixLookalikeDigits, isNoMilkRow } from './cloudOcr';
 import type { FarmerRosterEntry } from './types';
 
 function farmer(id: string, name: string, hindiName: string | null = null): FarmerRosterEntry {
@@ -54,5 +54,20 @@ describe('fixLookalikeDigits', () => {
   it('leaves Hindi digits, and English slips, alone', () => {
     expect(fixLookalikeDigits('१२', 'hindi')).toEqual({ whole: '१२', flags: [] });
     expect(fixLookalikeDigits('9', 'english')).toEqual({ whole: '9', flags: [] });
+  });
+});
+
+describe('isNoMilkRow', () => {
+  it('skips a clean zero row so it never blocks recording', () => {
+    expect(isNoMilkRow(0, 0)).toBe(true);
+  });
+
+  it('keeps a zero that was flagged as doubtful for review', () => {
+    expect(isNoMilkRow(0, 1)).toBe(false);
+  });
+
+  it('keeps rows with milk or an unreadable total', () => {
+    expect(isNoMilkRow(2.5, 0)).toBe(false);
+    expect(isNoMilkRow(null, 0)).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { addDays, businessToday, dateOnly, daysBetween } from '../../lib/businessDate.js';
 import { prisma } from '../../index.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors.js';
 import type {
@@ -901,6 +902,44 @@ export async function deleteFarmer(id: string) {
   return { id, mode: 'deleted' as const };
 }
 
+/** Field staff can enter or change today and the previous days in this window. */
+export const EDIT_WINDOW_DAYS = 7;
+/** Roles that may still correct a locked day. */
+const LOCK_EXEMPT_ROLES = new Set(['admin', 'super_admin']);
+
+/** True once a collection day has left the edit window and gone to billing. */
+export function isCollectionDateLocked(collectionDate: string, today: string = businessToday()): boolean {
+  return daysBetween(collectionDate, today) >= EDIT_WINDOW_DAYS;
+}
+
+/** First date (YYYY-MM-DD) still open for entry. */
+export function firstOpenCollectionDate(today: string = businessToday()): string {
+  return addDays(today, -(EDIT_WINDOW_DAYS - 1));
+}
+
+function formatDay(date: string): string {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+/**
+ * Entries can be made for today and the previous EDIT_WINDOW_DAYS - 1 days.
+ * After that the day is locked and belongs to billing; only an admin can
+ * still correct it. No one can record a day that hasn't happened yet.
+ */
+async function assertCollectionDateEditable(userId: string, collectionDate: string) {
+  const today = businessToday();
+  if (daysBetween(collectionDate, today) < 0) {
+    throw new ValidationError("You can't record milk for a future date.");
+  }
+  if (!isCollectionDateLocked(collectionDate, today)) return;
+
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (user && LOCK_EXEMPT_ROLES.has(user.role)) return;
+  throw new ValidationError(
+    `Entries for ${formatDay(collectionDate)} are locked — they are more than ${EDIT_WINDOW_DAYS} days old and have gone to billing. Ask an admin to correct them.`,
+  );
+}
+
 /** A slip's written name is usable as a Hindi name only if it is purely Devanagari. */
 export function hindiNameFromSlip(slipName: string | undefined): string | null {
   const name = slipName?.replace(/\s+/g, ' ').trim() ?? '';
@@ -910,6 +949,7 @@ export function hindiNameFromSlip(slipName: string | undefined): string | null {
 }
 
 export async function saveMilkCollection(input: SaveMilkCollectionInput, userId: string) {
+  await assertCollectionDateEditable(userId, input.collectionDate);
   await assertAgentCanRecordVillageCollection(userId, input.villageId, input.deliverySession);
 
   const farmer = await prisma.farmer.findUnique({
@@ -962,6 +1002,7 @@ export async function saveMilkCollection(input: SaveMilkCollectionInput, userId:
 }
 
 export async function saveVillageIndividualCollection(input: SaveVillageIndividualCollectionInput, userId: string) {
+  await assertCollectionDateEditable(userId, input.collectionDate);
   await assertAgentCanRecordVillageCollection(userId, input.villageId, input.deliverySession);
 
   const village = await prisma.village.findUnique({ where: { id: input.villageId } });
@@ -1065,17 +1106,19 @@ export async function saveMilkVehicleShiftLoad(input: SaveMilkVehicleShiftLoadIn
   });
 }
 
-export async function deleteMilkCollection(id: string) {
+export async function deleteMilkCollection(id: string, userId: string) {
   const existing = await prisma.milkCollection.findUnique({ where: { id } });
   if (!existing) throw new NotFoundError('Milk collection entry not found');
+  await assertCollectionDateEditable(userId, dateOnly(existing.collectionDate));
 
   await prisma.milkCollection.delete({ where: { id } });
   return { id };
 }
 
-export async function deleteVillageIndividualCollection(id: string) {
+export async function deleteVillageIndividualCollection(id: string, userId: string) {
   const existing = await prisma.villageIndividualCollection.findUnique({ where: { id } });
   if (!existing) throw new NotFoundError('Village individual collection record not found');
+  await assertCollectionDateEditable(userId, dateOnly(existing.collectionDate));
   await prisma.villageIndividualCollection.delete({ where: { id } });
   return { id };
 }
@@ -1461,8 +1504,16 @@ export async function getMilkCollectionSummary(date: string, agentUserId?: strin
     shiftTotals.evening += villageRow.eveningQuantity;
   }
 
+  const today = businessToday();
   return {
     date,
+    // Lets the entry page offer only open days and show a locked day as read-only.
+    editWindow: {
+      today,
+      firstOpenDate: firstOpenCollectionDate(today),
+      days: EDIT_WINDOW_DAYS,
+      locked: isCollectionDateLocked(date, today),
+    },
     shiftTotals: {
       morning: Number(shiftTotals.morning.toFixed(3)),
       evening: Number(shiftTotals.evening.toFixed(3)),
@@ -1633,4 +1684,145 @@ export async function getMilkCollectionTotalsByDate(date: Date) {
     evening: Number(totals.evening.toFixed(3)),
     total: Number(totals.total.toFixed(3)),
   };
+}
+
+const litres = (value: number) => Number(value.toFixed(3));
+
+export interface BillingDayRow {
+  date: string;
+  villageId: string;
+  villageName: string;
+  farmerId: string;
+  farmerName: string;
+  farmerNameHi: string | null;
+  /** Morning + evening together — billing never needs them apart. */
+  totalQuantity: number;
+  locked: boolean;
+}
+
+export interface BillingFarmerRow {
+  villageId: string;
+  villageName: string;
+  farmerId: string;
+  farmerName: string;
+  farmerNameHi: string | null;
+  days: number;
+  totalQuantity: number;
+}
+
+/**
+ * Milk collected per farmer per day over a date range, morning and evening
+ * added together, for billing to review and export. Days still inside the
+ * edit window are marked so billing knows they may still change.
+ */
+export async function getBillingCollections(query: { startDate: string; endDate: string; villageId?: string }) {
+  const where: Record<string, unknown> = {
+    collectionDate: { gte: new Date(query.startDate), lte: new Date(query.endDate) },
+  };
+  if (query.villageId) where.villageId = query.villageId;
+
+  const grouped = await prisma.milkCollection.groupBy({
+    by: ['collectionDate', 'villageId', 'farmerId'],
+    where,
+    _sum: { quantity: true },
+  });
+
+  const farmerIds = [...new Set(grouped.map((g) => g.farmerId))];
+  const villageIds = [...new Set(grouped.map((g) => g.villageId))];
+  const [farmers, villages] = await Promise.all([
+    prisma.farmer.findMany({ where: { id: { in: farmerIds } }, select: { id: true, name: true, nameHi: true } }),
+    prisma.village.findMany({ where: { id: { in: villageIds } }, select: { id: true, name: true } }),
+  ]);
+  const farmerMap = new Map(farmers.map((f) => [f.id, f]));
+  const villageMap = new Map(villages.map((v) => [v.id, v.name]));
+  const today = businessToday();
+
+  const days: BillingDayRow[] = grouped
+    .map((g) => {
+      const date = dateOnly(g.collectionDate);
+      const farmer = farmerMap.get(g.farmerId);
+      return {
+        date,
+        villageId: g.villageId,
+        villageName: villageMap.get(g.villageId) ?? 'Unknown',
+        farmerId: g.farmerId,
+        farmerName: farmer?.name ?? 'Unknown',
+        farmerNameHi: farmer?.nameHi ?? null,
+        totalQuantity: litres(Number(g._sum.quantity ?? 0)),
+        locked: isCollectionDateLocked(date, today),
+      };
+    })
+    .filter((row) => row.totalQuantity > 0)
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        a.villageName.localeCompare(b.villageName) ||
+        a.farmerName.localeCompare(b.farmerName),
+    );
+
+  const byFarmer = new Map<string, BillingFarmerRow>();
+  for (const row of days) {
+    const existing = byFarmer.get(row.farmerId);
+    if (existing) {
+      existing.days += 1;
+      existing.totalQuantity = litres(existing.totalQuantity + row.totalQuantity);
+    } else {
+      byFarmer.set(row.farmerId, {
+        villageId: row.villageId,
+        villageName: row.villageName,
+        farmerId: row.farmerId,
+        farmerName: row.farmerName,
+        farmerNameHi: row.farmerNameHi,
+        days: 1,
+        totalQuantity: row.totalQuantity,
+      });
+    }
+  }
+  const farmerTotals = [...byFarmer.values()].sort(
+    (a, b) => a.villageName.localeCompare(b.villageName) || a.farmerName.localeCompare(b.farmerName),
+  );
+
+  const openDates = new Set(days.filter((row) => !row.locked).map((row) => row.date));
+  return {
+    startDate: query.startDate,
+    endDate: query.endDate,
+    today,
+    firstOpenDate: firstOpenCollectionDate(today),
+    days,
+    farmers: farmerTotals,
+    totals: {
+      totalQuantity: litres(days.reduce((sum, row) => sum + row.totalQuantity, 0)),
+      farmerCount: farmerTotals.length,
+      dayCount: new Set(days.map((row) => row.date)).size,
+      openDayCount: openDates.size,
+    },
+  };
+}
+
+/** CSV rows for billing: totals only (morning + evening together), one per farmer per day or per farmer. */
+export function billingCsvRows(
+  result: Awaited<ReturnType<typeof getBillingCollections>>,
+  format: 'daily' | 'farmer',
+): Record<string, unknown>[] {
+  if (format === 'farmer') {
+    const rows: Record<string, unknown>[] = result.farmers.map((row) => ({
+      Village: row.villageName,
+      Farmer: row.farmerName,
+      'Farmer (Hindi)': row.farmerNameHi ?? '',
+      'Days with milk': row.days,
+      'Total litres': row.totalQuantity,
+    }));
+    rows.push({ Village: 'TOTAL', Farmer: '', 'Farmer (Hindi)': '', 'Days with milk': '', 'Total litres': result.totals.totalQuantity });
+    return rows;
+  }
+  const rows: Record<string, unknown>[] = result.days.map((row) => ({
+    Date: row.date,
+    Village: row.villageName,
+    Farmer: row.farmerName,
+    'Farmer (Hindi)': row.farmerNameHi ?? '',
+    'Total litres': row.totalQuantity,
+    Status: row.locked ? 'Locked' : 'Open',
+  }));
+  rows.push({ Date: 'TOTAL', Village: '', Farmer: '', 'Farmer (Hindi)': '', 'Total litres': result.totals.totalQuantity, Status: '' });
+  return rows;
 }

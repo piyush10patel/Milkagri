@@ -97,6 +97,11 @@ export function fixLookalikeDigits(whole: string, numerals: SlipNumerals): { who
   };
 }
 
+/** True for a row that clearly records no milk: total 0 and nothing ambiguous about it. */
+export function isNoMilkRow(total: number | null, flagCount: number): boolean {
+  return total === 0 && flagCount === 0;
+}
+
 /**
  * Scans a slip with the AI model and turns each row into a review entry:
  * quantities parsed deterministically, farmer pre-matched against the
@@ -144,7 +149,9 @@ export async function scanSlipToEntries(
       verified_tally_count: safeTallyCount,
       verified_total: parsed.total,
       flags: [...parsed.flags, ...digits.flags],
-      reviewState: 'pending',
+      // A row with no milk (blank or 0, no tally) has nothing to record —
+      // start it as skipped rather than leaving it to block the slip.
+      reviewState: isNoMilkRow(parsed.total, parsed.flags.length + digits.flags.length) ? 'rejected' : 'pending',
       was_edited: false,
       verifiedAt: null,
       verifiedBy: null,

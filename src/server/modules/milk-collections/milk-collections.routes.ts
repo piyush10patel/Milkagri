@@ -16,6 +16,7 @@ import {
   assignCollectionRouteAgentsSchema,
   agentCollectionDashboardQuerySchema,
   farmerMilkReportQuerySchema,
+  billingCollectionsQuerySchema,
   saveMilkVehicleLoadSchema,
   saveMilkVehicleShiftLoadSchema,
   saveVillageIndividualCollectionSchema,
@@ -37,6 +38,9 @@ router.get('/routes', authorize('milk_collection'), controller.listCollectionRou
 router.get('/route-stops', authorize('milk_collection'), validate({ query: collectionRouteStopsQuerySchema }), controller.getCollectionRouteStops);
 router.get('/route-manifest', authorize('milk_collection'), validate({ query: collectionRouteManifestQuerySchema }), controller.getCollectionRouteManifest);
 router.get('/farmer-report', authorize('milk_collection'), validate({ query: farmerMilkReportQuerySchema }), controller.getFarmerMilkReport);
+// Billing's review of collected milk (morning + evening combined) and its CSV export.
+router.get('/billing-review', authorize('billing'), validate({ query: billingCollectionsQuerySchema }), controller.getBillingReview);
+router.get('/billing-review/csv', authorize('billing'), validate({ query: billingCollectionsQuerySchema }), controller.exportBillingCsv);
 // delivery_agent needs this to sync the offline farmer roster for slip
 // ingestion, even on accounts without the milk_collection permission.
 router.get('/villages', authorizeRoleOrPermission('delivery_agent', 'milk_collection'), controller.listVillages);

@@ -1,3 +1,5 @@
+import { generateCsv } from '../../lib/csvExport.js';
+import type { BillingCollectionsQuery } from './milk-collections.types.js';
 import type { NextFunction, Request, Response } from 'express';
 import * as service from './milk-collections.service.js';
 
@@ -215,7 +217,7 @@ export async function saveVehicleShiftLoad(req: Request, res: Response, next: Ne
 
 export async function removeEntry(req: Request, res: Response, next: NextFunction) {
   try {
-    const result = await service.deleteMilkCollection(param(req, 'id'));
+    const result = await service.deleteMilkCollection(param(req, 'id'), sessionUserId(req));
     res.json({ message: 'Milk collection entry deleted', ...result });
   } catch (err) {
     next(err);
@@ -224,7 +226,7 @@ export async function removeEntry(req: Request, res: Response, next: NextFunctio
 
 export async function removeIndividualRecord(req: Request, res: Response, next: NextFunction) {
   try {
-    const result = await service.deleteVillageIndividualCollection(param(req, 'id'));
+    const result = await service.deleteVillageIndividualCollection(param(req, 'id'), sessionUserId(req));
     res.json({ message: 'Village individual collection deleted', ...result });
   } catch (err) {
     next(err);
@@ -248,6 +250,29 @@ export async function removeVehicleShiftLoad(req: Request, res: Response, next: 
   try {
     const result = await service.deleteMilkVehicleShiftLoad(param(req, 'id'));
     res.json({ message: 'Vehicle shift load deleted', ...result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getBillingReview(req: Request, res: Response, next: NextFunction) {
+  try {
+    const query = req.query as unknown as BillingCollectionsQuery;
+    res.json(await service.getBillingCollections(query));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportBillingCsv(req: Request, res: Response, next: NextFunction) {
+  try {
+    const query = req.query as unknown as BillingCollectionsQuery;
+    const result = await service.getBillingCollections(query);
+    const csv = generateCsv(service.billingCsvRows(result, query.format));
+    const name = `milk-collection_${query.startDate}_to_${query.endDate}_${query.format === 'farmer' ? 'by-farmer' : 'daily'}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    res.send(csv);
   } catch (err) {
     next(err);
   }
