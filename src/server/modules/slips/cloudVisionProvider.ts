@@ -9,8 +9,9 @@ import { HINDI_DIGIT_KEY_PNG_BASE64 } from './hindiDigitKey.js';
 import type { CloudOcrStatus, CloudSlipResult, CloudSlipRow } from './slips.types.js';
 
 const TOGETHER_URL = 'https://api.together.xyz/v1/chat/completions';
-// Together's recommended serverless vision model; cheap and reads Devanagari.
-const DEFAULT_MODEL = 'Qwen/Qwen3.5-9B';
+// Cheap vision model with thinking ($0.24 in / $0.96 out per 1M tokens on
+// Together, Dec 2026), chosen over Kimi K3, which cost ~15x more per slip.
+const DEFAULT_MODEL = 'deepseek-ai/DeepSeek-V4.1-Flash-1214';
 // Thinking models take a while on a dense slip; the server allows 5 minutes per request.
 const REQUEST_TIMEOUT_MS = 150_000;
 // A full slip is ~200 short rows at most, plus the model's thinking, which
