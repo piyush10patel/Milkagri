@@ -29,9 +29,10 @@ router.post(
 // ---------------------------------------------------------------------------
 // GET /agent-collections/summary?date=YYYY-MM-DD — Daily collection summary (Req 3.1)
 // ---------------------------------------------------------------------------
+// Every agent's totals — office only, not the agents themselves.
 router.get(
   '/summary',
-  authorize('agent_collections_dashboard'),
+  authorize('collections_overview'),
   validate({ query: collectionSummaryQuerySchema }),
   controller.getSummary,
 );

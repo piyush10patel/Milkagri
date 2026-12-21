@@ -44,3 +44,15 @@ export async function getBalances(req: Request, res: Response, next: NextFunctio
     next(err);
   }
 }
+
+// ---------------------------------------------------------------------------
+// GET /agent-remittances/balances/:id/collections
+// ---------------------------------------------------------------------------
+export async function getCashInHand(req: Request, res: Response, next: NextFunction) {
+  try {
+    const result = await agentRemittancesService.getCashInHandCollections(req.params.id as string);
+    res.json({ data: result });
+  } catch (err) {
+    next(err);
+  }
+}

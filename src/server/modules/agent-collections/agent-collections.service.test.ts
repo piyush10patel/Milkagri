@@ -22,6 +22,10 @@ const mockLedgerFindFirst = vi.fn();
 const mockUserFindUnique = vi.fn();
 const mockTransaction = vi.fn();
 
+vi.mock('../agent-remittances/agent-remittances.service.js', () => ({
+  getUnremittedBalance: vi.fn(async () => 0),
+}));
+
 vi.mock('../../index.js', () => ({
   prisma: {
     customerAgentAssignment: {

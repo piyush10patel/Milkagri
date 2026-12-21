@@ -8,6 +8,7 @@ import {
   recordRemittanceSchema,
   listRemittancesQuerySchema,
 } from './agent-remittances.types.js';
+import { uuidParamSchema } from '../../lib/paramSchemas.js';
 import * as controller from './agent-remittances.controller.js';
 
 const router = Router();
@@ -44,6 +45,17 @@ router.get(
   '/balances',
   authorize('remittances'),
   controller.getBalances,
+);
+
+// ---------------------------------------------------------------------------
+// GET /agent-remittances/balances/:agentId/collections — what makes up an
+// agent's cash in hand
+// ---------------------------------------------------------------------------
+router.get(
+  '/balances/:id/collections',
+  authorize('remittances'),
+  validate({ params: uuidParamSchema }),
+  controller.getCashInHand,
 );
 
 export default router;

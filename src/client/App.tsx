@@ -56,7 +56,6 @@ const AuditLogPage = lazyPage(() => import('@/pages/audit/AuditLogPage'));
 const SettingsPage = lazyPage(() => import('@/pages/settings/SettingsPage'));
 const AdminCollectionOverviewPage = lazyPage(() => import('@/pages/collections/AdminCollectionOverviewPage'));
 const AgentRemittancePage = lazyPage(() => import('@/pages/collections/AgentRemittancePage'));
-const AgentBalancesPage = lazyPage(() => import('@/pages/collections/AgentBalancesPage'));
 const AgentCollectionDashboardPage = lazyPage(() => import('@/pages/collections/AgentCollectionDashboardPage'));
 const PermissionMatrixPage = lazyPage(() => import('@/pages/settings/PermissionMatrixPage'));
 const AgentsManagementPage = lazyPage(() => import('@/pages/collections/AgentsManagementPage'));
@@ -194,7 +193,7 @@ export default function App() {
           <Route path="collections/overview" element={<AdminCollectionOverviewPage />} />
           <Route path="collections/assignments" element={<Navigate to="/collections/agents-management" replace />} />
           <Route path="collections/remittances" element={<AgentRemittancePage />} />
-          <Route path="collections/balances" element={<AgentBalancesPage />} />
+          <Route path="collections/balances" element={<Navigate to="/collections/remittances" replace />} />
           <Route path="collections/dashboard" element={<RequireAgentRole type="pickup"><AgentCollectionDashboardPage /></RequireAgentRole>} />
           <Route path="collections/my-work" element={<Navigate to="/milk-collections" replace />} />
           <Route path="collections/agents-management" element={<AgentsManagementPage />} />

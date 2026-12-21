@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
@@ -25,40 +25,56 @@ const ROLE_LABELS: Record<string, string> = {
   read_only: 'Read Only',
 };
 
-const PERMISSION_NAMES = [
-  'customers', 'products', 'pricing', 'subscriptions', 'orders',
-  'milk_summary', 'milk_collection', 'deliveries', 'routes',
-  'route_map', 'live_gps', 'billing', 'payments', 'reports',
-  'users', 'notifications', 'audit_logs', 'settings',
-  'collections_overview', 'agent_assignments', 'remittances',
-  'agent_balances', 'agent_collections_dashboard',
-] as const;
+/** Rows grouped by area, each with the pages it opens. Mirrors PERMISSION_NAMES on the server. */
+const PERMISSION_GROUPS: Array<{ title: string; rows: Array<{ key: string; label: string; opens: string }> }> = [
+  {
+    title: 'Customers & sales',
+    rows: [
+      { key: 'customers', label: 'Customers', opens: 'Customer list, profiles and ledgers' },
+      { key: 'products', label: 'Products', opens: 'Products and Inventory' },
+      { key: 'pricing', label: 'Pricing', opens: 'Price categories and price changes' },
+      { key: 'subscriptions', label: 'Subscriptions', opens: 'Customer subscriptions' },
+      { key: 'orders', label: 'Orders', opens: 'Daily orders' },
+      { key: 'milk_summary', label: 'Milk Summary', opens: 'Milk needed per day' },
+    ],
+  },
+  {
+    title: 'Delivery & milk collection',
+    rows: [
+      { key: 'deliveries', label: 'Deliveries', opens: 'Delivery manifest and delivery status' },
+      { key: 'routes', label: 'Routes', opens: 'Delivery routes, and assigning delivery agents to them' },
+      { key: 'route_map', label: 'Route Map', opens: 'Route map view' },
+      { key: 'live_gps', label: 'Live GPS', opens: 'Live map of agents on duty' },
+      { key: 'milk_collection', label: 'Milk Collection', opens: 'Villages, farmers, collection routes and entries' },
+    ],
+  },
+  {
+    title: 'Money',
+    rows: [
+      { key: 'billing', label: 'Billing', opens: 'Invoices and Collection Billing' },
+      { key: 'payments', label: 'Payments', opens: 'Payments, outstanding and reconciliation' },
+      { key: 'remittances', label: 'Agent Cash', opens: 'Receive money from agents and clear their balance' },
+      { key: 'agent_balances', label: 'Agent Balances', opens: 'Cash each agent is holding (shown on Agent Cash)' },
+      { key: 'collections_overview', label: 'Pickup Overview', opens: 'Daily money pickup expected vs received' },
+      { key: 'agent_collections_dashboard', label: 'My Pickups', opens: 'Agent page to record money taken from customers' },
+    ],
+  },
+  {
+    title: 'Admin',
+    rows: [
+      { key: 'agent_assignments', label: 'Agents Management', opens: 'Job roles, route agents and pickup customers' },
+      { key: 'users', label: 'Users', opens: 'Staff accounts' },
+      { key: 'reports', label: 'Reports', opens: 'Reports and exports' },
+      { key: 'notifications', label: 'Notifications', opens: 'Notification inbox' },
+      { key: 'audit_logs', label: 'Audit Logs', opens: 'Who changed what' },
+      { key: 'settings', label: 'Settings', opens: 'Business settings' },
+    ],
+  },
+];
 
-const PERMISSION_LABELS: Record<string, string> = {
-  customers: 'Customers',
-  products: 'Products',
-  pricing: 'Pricing',
-  subscriptions: 'Subscriptions',
-  orders: 'Orders',
-  milk_summary: 'Milk Summary',
-  milk_collection: 'Milk Collection',
-  deliveries: 'Deliveries',
-  routes: 'Routes',
-  route_map: 'Route Map',
-  live_gps: 'Live GPS',
-  billing: 'Billing',
-  payments: 'Payments',
-  reports: 'Reports',
-  users: 'Users',
-  notifications: 'Notifications',
-  audit_logs: 'Audit Logs',
-  settings: 'Settings',
-  collections_overview: 'Pickup Overview',
-  agent_assignments: 'Agents Management',
-  remittances: 'Remittances',
-  agent_balances: 'Agent Balances',
-  agent_collections_dashboard: 'Pickup Dashboard',
-};
+const PERMISSION_LABELS: Record<string, string> = Object.fromEntries(
+  PERMISSION_GROUPS.flatMap((group) => group.rows.map((row) => [row.key, row.label])),
+);
 
 // ---------------------------------------------------------------------------
 // Component
@@ -92,22 +108,29 @@ export default function PermissionMatrixPage() {
 
       return { previous };
     },
-    onError: (_err, _vars, context) => {
+    onError: (err: any, _vars, context) => {
       // Revert optimistic update
       if (context?.previous) {
         queryClient.setQueryData(['permissions'], context.previous);
       }
-      setToast({ message: 'Failed to update permission. Please try again.', type: 'error' });
-      setTimeout(() => setToast(null), 4000);
+      setToast({ message: err?.message || 'Failed to update permission. Please try again.', type: 'error' });
     },
-    onSuccess: () => {
-      setToast({ message: 'Permission updated.', type: 'success' });
-      setTimeout(() => setToast(null), 2000);
+    onSuccess: (_data, vars) => {
+      setToast({
+        message: `${PERMISSION_LABELS[vars.permission]} ${vars.granted ? 'given to' : 'taken from'} ${ROLE_LABELS[vars.role]}. They see it the next time a page loads.`,
+        type: 'success',
+      });
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['permissions'] });
     },
   });
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), toast.type === 'error' ? 6000 : 3000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   function handleToggle(role: string, permission: string, currentValue: boolean) {
     toggleMutation.mutate({ role, permission, granted: !currentValue });
@@ -119,13 +142,17 @@ export default function PermissionMatrixPage() {
 
   return (
     <div>
-      <h1 className="text-xl font-semibold text-gray-900 mb-6">Permission Matrix</h1>
+      <h1 className="text-xl font-semibold text-gray-900">Permission Matrix</h1>
+      <p className="mt-1 mb-4 text-sm text-gray-500">
+        Tick what each kind of account can open. Super Admin always has everything. Field agents only get the pages
+        for their jobs (delivery, milk collection, pickup), which you set on Agents Management, not here.
+      </p>
 
       {/* Toast notification */}
       {toast && (
         <div
           role="alert"
-          className={`mb-4 rounded-md px-4 py-2 text-sm ${
+          className={`fixed bottom-4 left-1/2 z-50 -translate-x-1/2 max-w-xl rounded-md px-4 py-2 text-sm shadow-lg ${
             toast.type === 'error'
               ? 'bg-red-50 text-red-700 border border-red-200'
               : 'bg-green-50 text-green-700 border border-green-200'
@@ -156,39 +183,58 @@ export default function PermissionMatrixPage() {
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-200">
-            {PERMISSION_NAMES.map((perm) => (
-              <tr key={perm} className="hover:bg-gray-50">
-                <td className="px-4 py-2 text-sm text-gray-900 sticky left-0 bg-white z-10">
-                  {PERMISSION_LABELS[perm]}
-                </td>
-                {ROLES.map((role) => {
-                  const isSuperAdmin = role === 'super_admin';
-                  // Field agents only ever get their job pages (server-enforced).
-                  const notForFieldAgents = role === 'delivery_agent' && !FIELD_AGENT_PERMISSIONS.has(perm);
-                  const granted = isSuperAdmin
-                    ? true
-                    : matrix?.[role]?.[perm] ?? false;
-
-                  return (
-                    <td key={role} className="px-4 py-2 text-center">
-                      <input
-                        type="checkbox"
-                        checked={granted}
-                        disabled={isSuperAdmin || notForFieldAgents}
-                        title={notForFieldAgents ? 'Field agents see only the pages for their jobs' : undefined}
-                        onChange={() => {
-                          if (!isSuperAdmin && !notForFieldAgents) handleToggle(role, perm, granted);
-                        }}
-                        aria-label={`${PERMISSION_LABELS[perm]} for ${ROLE_LABELS[role]}`}
-                        className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
-                      />
-                    </td>
-                  );
-                })}
+          {PERMISSION_GROUPS.map((group) => (
+            <tbody key={group.title} className="divide-y divide-gray-200">
+              <tr className="bg-gray-50">
+                <th
+                  scope="colgroup"
+                  colSpan={ROLES.length + 1}
+                  className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wide text-gray-600 sticky left-0"
+                >
+                  {group.title}
+                </th>
               </tr>
-            ))}
-          </tbody>
+              {group.rows.map(({ key: perm, label, opens }) => (
+                <tr key={perm} className="hover:bg-gray-50">
+                  <td className="px-4 py-2 sticky left-0 bg-white z-10 min-w-[14rem]">
+                    <p className="text-sm text-gray-900">{label}</p>
+                    <p className="text-xs text-gray-500">{opens}</p>
+                  </td>
+                  {ROLES.map((role) => {
+                    const isSuperAdmin = role === 'super_admin';
+                    // Field agents only ever get their job pages (server-enforced).
+                    const notForFieldAgents = role === 'delivery_agent' && !FIELD_AGENT_PERMISSIONS.has(perm);
+                    const granted = isSuperAdmin ? true : matrix?.[role]?.[perm] ?? false;
+                    const pending =
+                      toggleMutation.isPending &&
+                      toggleMutation.variables?.role === role &&
+                      toggleMutation.variables?.permission === perm;
+
+                    return (
+                      <td key={role} className="px-4 py-2 text-center">
+                        {notForFieldAgents ? (
+                          <span className="text-xs text-gray-300" title="Field agents see only the pages for their jobs">
+                            —
+                          </span>
+                        ) : (
+                          <input
+                            type="checkbox"
+                            checked={granted}
+                            disabled={isSuperAdmin || pending}
+                            onChange={() => {
+                              if (!isSuperAdmin) handleToggle(role, perm, granted);
+                            }}
+                            aria-label={`${label} for ${ROLE_LABELS[role]}`}
+                            className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                          />
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          ))}
         </table>
       </div>
     </div>

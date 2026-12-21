@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import type { AgentRole } from '@/lib/accessControl';
 
 type SessionType = 'morning' | 'evening';
@@ -97,6 +98,14 @@ export default function AgentsManagementPage() {
   const [selectedVillageIds, setSelectedVillageIds] = useState<string[]>([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [customerSearch, setCustomerSearch] = useState('');
+
+  // Success notes fade on their own; errors stay until dismissed.
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(''), 4000);
+    return () => clearTimeout(timer);
+  }, [message]);
 
   const [savingRolesFor, setSavingRolesFor] = useState<string | null>(null);
 
@@ -118,7 +127,7 @@ export default function AgentsManagementPage() {
 
   const { data: deliveryRoutesData } = useQuery({
     queryKey: ['agents-management-delivery-routes'],
-    queryFn: () => api.get('/api/v1/delivery/routes?routeType=delivery&limit=500'),
+    queryFn: () => fetchAllPages<DeliveryRoute>('/api/v1/delivery/routes?routeType=delivery'),
   });
 
   const deliveryRoutes = useMemo(
@@ -173,7 +182,7 @@ export default function AgentsManagementPage() {
 
   const { data: customersData } = useQuery({
     queryKey: ['agents-management-customers'],
-    queryFn: () => api.get('/api/v1/customers?status=active&limit=500'),
+    queryFn: () => fetchAllPages<CustomerOption>('/api/v1/customers?status=active'),
   });
 
   const customers = useMemo(
@@ -183,13 +192,28 @@ export default function AgentsManagementPage() {
 
   const { data: assignmentsData } = useQuery({
     queryKey: ['agents-management-assignments'],
-    queryFn: () => api.get('/api/agent-assignments?limit=200'),
+    queryFn: () => fetchAllPages<AgentAssignment>('/api/v1/agent-assignments'),
   });
 
   const paymentAssignments = useMemo(
     () => asListResponse<AgentAssignment>(assignmentsData),
     [assignmentsData],
   );
+
+  const assignedAgentByCustomer = useMemo(
+    () => new Map(paymentAssignments.map((assignment) => [assignment.customerId, assignment.agent.name])),
+    [paymentAssignments],
+  );
+
+  const visibleAssignments = useMemo(() => {
+    const term = customerSearch.trim().toLowerCase();
+    const sorted = [...paymentAssignments].sort((a, b) => a.customer.name.localeCompare(b.customer.name));
+    if (!term) return sorted;
+    return sorted.filter(
+      (assignment) =>
+        assignment.customer.name.toLowerCase().includes(term) || assignment.agent.name.toLowerCase().includes(term),
+    );
+  }, [paymentAssignments, customerSearch]);
 
   useEffect(() => {
     if (!routeStopsData) return;
@@ -205,7 +229,15 @@ export default function AgentsManagementPage() {
   const saveRolesMutation = useMutation({
     mutationFn: (body: { userId: string; roles: AgentRole[] }) =>
       api.put(`/api/agent-assignments/employees/${body.userId}/roles`, { roles: body.roles }),
-    onMutate: ({ userId }) => setSavingRolesFor(userId),
+    onMutate: ({ userId, roles }) => {
+      setSavingRolesFor(userId);
+      // Show the tick straight away; a refusal puts it back.
+      queryClient.setQueryData(['agents-management-employees'], (old: any) => {
+        const list = asListResponse<FieldEmployee>(old);
+        const next = list.map((employee) => (employee.id === userId ? { ...employee, agentRoles: roles } : employee));
+        return old && !Array.isArray(old) ? { ...old, data: next } : next;
+      });
+    },
     onSuccess: () => {
       setMessage('Job roles updated. The employee sees the change the next time they open the app.');
       setError('');
@@ -214,6 +246,7 @@ export default function AgentsManagementPage() {
     onError: (err: any) => {
       setError(err.message || 'Failed to update job roles');
       setMessage('');
+      refreshEmployees();
     },
     onSettled: () => setSavingRolesFor(null),
   });
@@ -269,27 +302,11 @@ export default function AgentsManagementPage() {
     },
   });
 
-  const saveCollectionAgentsMutation = useMutation({
-    mutationFn: (body: { routeId: string; agentIds: string[] }) =>
-      api.put('/api/v1/milk-collections/route-agents', body),
-    onSuccess: () => {
-      setMessage('Milk collection route agents updated');
-      setError('');
-      refreshEmployees();
-      queryClient.invalidateQueries({ queryKey: ['agents-management-collection-routes'] });
-      queryClient.invalidateQueries({ queryKey: ['agents-management-route-stops'] });
-    },
-    onError: (err: any) => {
-      setError(err.message || 'Failed to save collection route agents');
-      setMessage('');
-    },
-  });
-
   const saveVillageAssignmentsMutation = useMutation({
     mutationFn: (body: { routeId: string; deliverySession: SessionType; agentIds: string[]; stops: Array<{ villageId: string; villageStopId: string | null; sequenceOrder: number; farmerIds: string[] }> }) =>
       api.put('/api/v1/milk-collections/route-stops', body),
     onSuccess: () => {
-      setMessage('Milk collection agents and village assignments updated');
+      setMessage('Milk collection route saved');
       setError('');
       refreshEmployees();
       queryClient.invalidateQueries({ queryKey: ['agents-management-route-stops'] });
@@ -310,13 +327,21 @@ export default function AgentsManagementPage() {
   function saveVillageAssignments() {
     if (!collectionRouteId) return;
     const villageMap = new Map(villageAssignmentOptions.map((village) => [village.id, village]));
+    // Villages already on the route keep their stop and place in the order;
+    // newly ticked ones go on the end.
+    const existingStops = [...(routeStopsData?.stops ?? [])].sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+    const existingByVillage = new Map(existingStops.map((stop) => [stop.villageId, stop]));
+    const ordered = [
+      ...existingStops.map((stop) => stop.villageId).filter((id, i, all) => selectedVillageIds.includes(id) && all.indexOf(id) === i),
+      ...selectedVillageIds.filter((id) => !existingByVillage.has(id)),
+    ];
     saveVillageAssignmentsMutation.mutate({
       routeId: collectionRouteId,
       deliverySession: collectionSession,
       agentIds: selectedCollectionAgents,
-      stops: selectedVillageIds.map((villageId, index) => ({
+      stops: ordered.map((villageId, index) => ({
         villageId,
-        villageStopId: null,
+        villageStopId: existingByVillage.get(villageId)?.villageStopId ?? null,
         sequenceOrder: index + 1,
         farmerIds: villageMap.get(villageId)?.farmerIds ?? [],
       })),
@@ -333,8 +358,22 @@ export default function AgentsManagementPage() {
         </p>
       </div>
 
-      {message && <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</div>}
-      {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+      {(message || error) && (
+        <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-4" aria-live="polite">
+          {error ? (
+            <div role="alert" className="flex max-w-xl items-start gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 shadow-lg">
+              <span className="flex-1">{error}</span>
+              <button type="button" onClick={() => setError('')} className="font-medium text-red-800 hover:underline">
+                Dismiss
+              </button>
+            </div>
+          ) : (
+            <div className="max-w-xl rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 shadow-lg">
+              {message}
+            </div>
+          )}
+        </div>
+      )}
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
         <h2 className="text-sm font-semibold text-gray-900">Employees &amp; job roles</h2>
@@ -407,9 +446,14 @@ export default function AgentsManagementPage() {
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm">
             <option value="">Select customer</option>
-            {customers.map((customer) => (
-              <option key={customer.id} value={customer.id}>{customer.name}</option>
-            ))}
+            {customers.map((customer) => {
+              const current = assignedAgentByCustomer.get(customer.id);
+              return (
+                <option key={customer.id} value={customer.id}>
+                  {customer.name}{current ? ` (now: ${current})` : ''}
+                </option>
+              );
+            })}
           </select>
           <select value={paymentAgentId} onChange={(e) => setPaymentAgentId(e.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm">
             <option value="">Select pickup agent</option>
@@ -429,9 +473,18 @@ export default function AgentsManagementPage() {
             {assignPaymentMutation.isPending ? 'Saving...' : 'Assign pickup agent'}
           </button>
         </div>
-        <div className="mt-4 overflow-x-auto">
+        {paymentAssignments.length > 0 && (
+          <input
+            type="search"
+            value={customerSearch}
+            onChange={(e) => setCustomerSearch(e.target.value)}
+            placeholder={`Search ${paymentAssignments.length} pickup assignments by customer or agent`}
+            className="mt-4 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+          />
+        )}
+        <div className="mt-2 max-h-96 overflow-auto">
           <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
+            <thead className="sticky top-0 bg-gray-50">
               <tr>
                 <th className="px-3 py-2 text-left text-xs font-medium uppercase text-gray-500">Customer</th>
                 <th className="px-3 py-2 text-left text-xs font-medium uppercase text-gray-500">Agent</th>
@@ -439,14 +492,19 @@ export default function AgentsManagementPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">
-              {paymentAssignments.map((assignment) => (
+              {visibleAssignments.map((assignment) => (
                 <tr key={assignment.id}>
                   <td className="px-3 py-2 text-sm text-gray-900">{assignment.customer.name}</td>
                   <td className="px-3 py-2 text-sm text-gray-700">{assignment.agent.name}</td>
                   <td className="px-3 py-2 text-right">
                     <button
                       type="button"
-                      onClick={() => removePaymentAssignmentMutation.mutate(assignment.id)}
+                      disabled={removePaymentAssignmentMutation.isPending}
+                      onClick={() => {
+                        if (window.confirm(`Stop ${assignment.agent.name} collecting money from ${assignment.customer.name}?`)) {
+                          removePaymentAssignmentMutation.mutate(assignment.id);
+                        }
+                      }}
                       className="text-xs text-red-600 hover:underline"
                     >
                       Remove
@@ -454,9 +512,11 @@ export default function AgentsManagementPage() {
                   </td>
                 </tr>
               ))}
-              {paymentAssignments.length === 0 && (
+              {visibleAssignments.length === 0 && (
                 <tr>
-                  <td colSpan={3} className="px-3 py-4 text-center text-sm text-gray-500">No pickup assignments</td>
+                  <td colSpan={3} className="px-3 py-4 text-center text-sm text-gray-500">
+                    {paymentAssignments.length === 0 ? 'No pickup assignments' : 'No assignment matches the search'}
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -515,7 +575,10 @@ export default function AgentsManagementPage() {
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
         <h2 className="text-sm font-semibold text-gray-900">Milk Collection Route + Village Assignment</h2>
-        <div className="mt-3 grid gap-3 md:grid-cols-3">
+        <p className="mt-0.5 text-xs text-gray-500">
+          Pick a route and shift, tick its agents and villages, then press Save route once.
+        </p>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
           <select
             value={collectionRouteId}
             onChange={(e) => {
@@ -539,20 +602,13 @@ export default function AgentsManagementPage() {
             <option value="morning">Morning</option>
             <option value="evening">Evening</option>
           </select>
-          <button
-            type="button"
-            onClick={() => {
-              if (!collectionRouteId) return;
-              saveCollectionAgentsMutation.mutate({ routeId: collectionRouteId, agentIds: selectedCollectionAgents });
-            }}
-            disabled={!collectionRouteId || saveCollectionAgentsMutation.isPending}
-            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            {saveCollectionAgentsMutation.isPending ? 'Saving...' : 'Save milk collection agents'}
-          </button>
         </div>
+        {!collectionRouteId && (
+          <p className="mt-2 text-xs text-gray-500">Pick a route to choose its agents and villages.</p>
+        )}
 
-        <div className="mt-3 grid gap-2 md:grid-cols-3">
+        <h3 className="mt-4 text-xs font-semibold uppercase text-gray-600">Agents on this route</h3>
+        <div className="mt-2 grid gap-2 md:grid-cols-3">
           {agentsForRole('collection', selectedCollectionAgents).map((agent) => (
             <label key={agent.id} className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm">
               <input
@@ -606,7 +662,7 @@ export default function AgentsManagementPage() {
             disabled={!collectionRouteId || saveVillageAssignmentsMutation.isPending}
             className="mt-3 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            {saveVillageAssignmentsMutation.isPending ? 'Saving...' : 'Save Village Assignment'}
+            {saveVillageAssignmentsMutation.isPending ? 'Saving...' : 'Save route (agents + villages)'}
           </button>
         </div>
       </section>

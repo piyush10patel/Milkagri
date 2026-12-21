@@ -36,7 +36,6 @@ import {
   Search,
   Inbox,
   DollarSign,
-  BookOpen,
   ClipboardCheck,
   RefreshCw,
   UserCheck,
@@ -75,7 +74,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Reports', to: '/reports', permission: 'reports', icon: <BarChart3 className="h-4 w-4" /> },
   { label: 'Users', to: '/users', permission: 'users', icon: <UserCircle className="h-4 w-4" /> },
   { label: 'Notifications', to: '/notifications', permission: 'notifications', icon: <Bell className="h-4 w-4" /> },
-  { label: 'Inventory', to: '/inventory', permission: 'inventory', icon: <Warehouse className="h-4 w-4" /> },
+  { label: 'Inventory', to: '/inventory', permission: 'products', icon: <Warehouse className="h-4 w-4" /> },
   { label: 'Settings', to: '/settings', permission: 'settings', icon: <Settings className="h-4 w-4" /> },
   { label: 'Audit Log', to: '/audit-logs', permission: 'audit_logs', icon: <FileText className="h-4 w-4" /> },
 ];
@@ -86,8 +85,7 @@ const NAV_ITEMS: NavItem[] = [
 const PICKUP_NAV_ITEMS: NavItem[] = [
   { label: 'Agents Management', to: '/collections/agents-management', permission: 'agent_assignments', icon: <UserCheck className="h-4 w-4" /> },
   { label: 'Pickup Overview', to: '/collections/overview', permission: 'collections_overview', icon: <DollarSign className="h-4 w-4" /> },
-  { label: 'Remittances', to: '/collections/remittances', permission: 'remittances', icon: <RefreshCw className="h-4 w-4" /> },
-  { label: 'Agent Balances', to: '/collections/balances', permission: 'agent_balances', icon: <BookOpen className="h-4 w-4" /> },
+  { label: 'Agent Cash', to: '/collections/remittances', permission: 'remittances', icon: <RefreshCw className="h-4 w-4" /> },
   { label: 'My Pickups', to: '/collections/dashboard', permission: 'agent_collections_dashboard', requiresAgentRole: 'pickup', icon: <ClipboardCheck className="h-4 w-4" /> },
 ];
 

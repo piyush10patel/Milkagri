@@ -2,6 +2,7 @@ import { prisma } from '../../index.js';
 import { NotFoundError, ForbiddenError } from '../../lib/errors.js';
 import { Prisma } from '@prisma/client';
 import { createLedgerEntry } from '../ledger/ledger.service.js';
+import { getUnremittedBalance } from '../agent-remittances/agent-remittances.service.js';
 import type {
   RecordAgentCollectionInput,
   CollectionSummaryQuery,
@@ -219,11 +220,15 @@ export async function getAgentDashboard(agentId: string, query: AgentDashboardQu
 
   const remaining = totalExpected.sub(totalReceived);
 
+  // All money this agent has taken and not yet handed to the office.
+  const cashInHand = await getUnremittedBalance(agentId);
+
   return {
     date: dateStr,
     customers,
     totalExpected,
     totalReceived,
     remaining,
+    cashInHand,
   };
 }

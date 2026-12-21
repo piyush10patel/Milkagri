@@ -4,16 +4,19 @@ import { parsePagination, paginatedResponse } from '../../lib/pagination.js';
 import { Prisma } from '@prisma/client';
 import type { RecordRemittanceInput, ListRemittancesQuery } from './agent-remittances.types.js';
 
+type Db = Pick<typeof prisma, 'payment' | 'agentRemittance'>;
+
 // ---------------------------------------------------------------------------
-// Get un-remitted balance for a single agent (Req 5.3, 8.1)
+// Cash an agent is holding: money they took from customers minus what they
+// have handed to the office (Req 5.3, 8.1)
 // ---------------------------------------------------------------------------
-export async function getUnremittedBalance(agentId: string): Promise<Prisma.Decimal> {
+export async function getUnremittedBalance(agentId: string, db: Db = prisma): Promise<Prisma.Decimal> {
   const [collectionsAgg, remittancesAgg] = await Promise.all([
-    prisma.payment.aggregate({
+    db.payment.aggregate({
       where: { isFieldCollection: true, collectedBy: agentId },
       _sum: { amount: true },
     }),
-    prisma.agentRemittance.aggregate({
+    db.agentRemittance.aggregate({
       where: { agentId },
       _sum: { amount: true },
     }),
@@ -26,7 +29,7 @@ export async function getUnremittedBalance(agentId: string): Promise<Prisma.Deci
 }
 
 // ---------------------------------------------------------------------------
-// Record a remittance from agent to admin (Req 5.1, 5.2, 5.4, 5.5)
+// Admin receives money from an agent (Req 5.1, 5.2, 5.4, 5.5)
 // ---------------------------------------------------------------------------
 export async function recordRemittance(
   input: RecordRemittanceInput,
@@ -43,30 +46,40 @@ export async function recordRemittance(
     throw new ValidationError('User is not a delivery agent');
   }
 
-  // Calculate un-remitted balance and reject if amount exceeds it
-  const balance = await getUnremittedBalance(agentId);
   const remittanceAmount = new Prisma.Decimal(amount);
 
-  if (remittanceAmount.gt(balance)) {
-    throw new ValidationError('Remittance amount exceeds un-remitted balance');
-  }
+  return prisma.$transaction(async (tx) => {
+    // One handover per agent at a time, so a double tap can't take the same
+    // cash twice.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${agentId}))::text`;
 
-  return prisma.agentRemittance.create({
-    data: {
-      agentId,
-      amount: remittanceAmount,
-      paymentMethod,
-      remittanceDate: new Date(remittanceDate + 'T00:00:00.000Z'),
-      notes: notes ?? null,
-      receivedBy: adminUserId,
-    },
-    include: {
-      agent: { select: { id: true, name: true, email: true } },
-      receiver: { select: { id: true, name: true, email: true } },
-    },
+    const balance = await getUnremittedBalance(agentId, tx);
+    if (remittanceAmount.gt(balance)) {
+      throw new ValidationError(
+        balance.lte(0)
+          ? `${agent.name} has no cash to hand over.`
+          : `Remittance amount exceeds un-remitted balance: ${agent.name} holds only ₹${balance.toFixed(2)}.`,
+      );
+    }
+
+    const remittance = await tx.agentRemittance.create({
+      data: {
+        agentId,
+        amount: remittanceAmount,
+        paymentMethod,
+        remittanceDate: new Date(remittanceDate + 'T00:00:00.000Z'),
+        notes: notes ?? null,
+        receivedBy: adminUserId,
+      },
+      include: {
+        agent: { select: { id: true, name: true, email: true } },
+        receiver: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    return { ...remittance, balanceAfter: balance.sub(remittanceAmount) };
   });
 }
-
 
 // ---------------------------------------------------------------------------
 // List remittances — paginated with filters (Req 5.6)
@@ -109,51 +122,104 @@ export async function listRemittances(query: ListRemittancesQuery) {
 }
 
 // ---------------------------------------------------------------------------
-// Get all agents with un-remitted balances (Req 8.1, 8.2, 8.3, 8.4)
+// Every agent who handles customer money, with the cash they are holding
+// (Req 8.1, 8.2, 8.3, 8.4)
 // ---------------------------------------------------------------------------
 export async function getAgentBalances() {
-  // Get all delivery agents that have at least one field collection
-  const agentsWithCollections = await prisma.payment.findMany({
-    where: { isFieldCollection: true, collectedBy: { not: null } },
-    select: { collectedBy: true },
-    distinct: ['collectedBy'],
-  });
+  const [collected, remitted, pickupAgents] = await Promise.all([
+    prisma.payment.groupBy({
+      by: ['collectedBy'],
+      where: { isFieldCollection: true, collectedBy: { not: null } },
+      _sum: { amount: true },
+      _max: { createdAt: true },
+      _count: { _all: true },
+    }),
+    prisma.agentRemittance.groupBy({
+      by: ['agentId'],
+      _sum: { amount: true },
+      _max: { createdAt: true },
+    }),
+    prisma.user.findMany({
+      where: { role: 'delivery_agent', isActive: true, agentRoles: { has: 'pickup' } },
+      select: { id: true },
+    }),
+  ]);
 
-  const agentIds = agentsWithCollections
-    .map((p) => p.collectedBy)
-    .filter((id): id is string => id !== null);
+  const collectedBy = new Map(collected.filter((row) => row.collectedBy).map((row) => [row.collectedBy as string, row]));
+  const remittedBy = new Map(remitted.map((row) => [row.agentId, row]));
 
-  if (agentIds.length === 0) {
-    return [];
-  }
+  // Pickup agents always show (even at ₹0); anyone else only while they've
+  // ever handled money.
+  const agentIds = Array.from(new Set([...pickupAgents.map((agent) => agent.id), ...collectedBy.keys(), ...remittedBy.keys()]));
+  if (agentIds.length === 0) return [];
 
-  // Fetch agent details
   const agents = await prisma.user.findMany({
     where: { id: { in: agentIds } },
-    select: { id: true, name: true, email: true },
+    select: { id: true, name: true, email: true, isActive: true },
+  });
+  const agentMap = new Map(agents.map((agent) => [agent.id, agent]));
+
+  const zero = new Prisma.Decimal(0);
+  const balances = agentIds.map((agentId) => {
+    const collection = collectedBy.get(agentId);
+    const remittance = remittedBy.get(agentId);
+    const totalCollected = collection?._sum.amount ?? zero;
+    const totalRemitted = remittance?._sum.amount ?? zero;
+    const balance = totalCollected.sub(totalRemitted);
+    return {
+      agent: agentMap.get(agentId) ?? { id: agentId, name: 'Unknown', email: '', isActive: false },
+      unremittedBalance: balance,
+      totalCollected,
+      totalRemitted,
+      collectionCount: collection?._count._all ?? 0,
+      lastCollectionAt: collection?._max.createdAt ?? null,
+      lastRemittanceAt: remittance?._max.createdAt ?? null,
+      pending: balance.gt(0),
+    };
   });
 
-  const agentMap = new Map(agents.map((a) => [a.id, a]));
-
-  // Calculate balance for each agent
-  const balances = await Promise.all(
-    agentIds.map(async (agentId) => {
-      const balance = await getUnremittedBalance(agentId);
-      const agent = agentMap.get(agentId);
-      return {
-        agent: agent ?? { id: agentId, name: 'Unknown', email: '' },
-        unremittedBalance: balance,
-        pending: balance.gt(0),
-      };
-    }),
-  );
-
-  // Sort descending by un-remitted balance
+  // Most cash in hand first, then by name.
   balances.sort((a, b) => {
     if (a.unremittedBalance.gt(b.unremittedBalance)) return -1;
     if (a.unremittedBalance.lt(b.unremittedBalance)) return 1;
-    return 0;
+    return a.agent.name.localeCompare(b.agent.name);
   });
 
   return balances;
+}
+
+// ---------------------------------------------------------------------------
+// The customer payments behind an agent's cash in hand: everything collected
+// since the last time their balance was cleared (newest first).
+// ---------------------------------------------------------------------------
+export async function getCashInHandCollections(agentId: string) {
+  const agent = await prisma.user.findUnique({ where: { id: agentId }, select: { id: true } });
+  if (!agent) throw new NotFoundError('Agent not found');
+
+  const balance = await getUnremittedBalance(agentId);
+  if (balance.lte(0)) return { balance, collections: [] };
+
+  // Walk back from the newest payment until the balance is accounted for.
+  const recent = await prisma.payment.findMany({
+    where: { isFieldCollection: true, collectedBy: agentId },
+    orderBy: [{ createdAt: 'desc' }],
+    take: 300,
+    select: {
+      id: true,
+      amount: true,
+      paymentMethod: true,
+      paymentDate: true,
+      createdAt: true,
+      customer: { select: { id: true, name: true } },
+    },
+  });
+
+  const collections: typeof recent = [];
+  let covered = new Prisma.Decimal(0);
+  for (const payment of recent) {
+    if (covered.gte(balance)) break;
+    collections.push(payment);
+    covered = covered.add(payment.amount);
+  }
+  return { balance, collections };
 }

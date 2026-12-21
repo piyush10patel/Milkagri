@@ -21,6 +21,8 @@ interface DashboardData {
   totalExpected: string | number;
   totalReceived: string | number;
   remaining: string | number;
+  /** Money taken from customers and not yet handed to the office. */
+  cashInHand?: string | number;
 }
 
 const PAYMENT_METHODS = [
@@ -119,6 +121,16 @@ export default function AgentCollectionDashboardPage() {
       {!isLoading && error && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 mb-6">
           <p className="text-sm text-red-600">{(error as any)?.message || 'Failed to load dashboard data. Please try again.'}</p>
+        </div>
+      )}
+
+      {dashboard && dashboard.cashInHand !== undefined && (
+        <div className="mb-4 flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 p-4">
+          <div>
+            <p className="text-sm font-medium text-amber-900">Cash with you</p>
+            <p className="text-xs text-amber-800">Hand this to the office. It goes to ₹0 once they mark it received.</p>
+          </div>
+          <p className="text-2xl font-semibold text-amber-900">{currency(dashboard.cashInHand)}</p>
         </div>
       )}
 

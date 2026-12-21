@@ -13,26 +13,32 @@ const mockRemittanceFindMany = vi.fn();
 const mockRemittanceCount = vi.fn();
 const mockUserFindUnique = vi.fn();
 const mockUserFindMany = vi.fn();
+const mockPaymentGroupBy = vi.fn();
+const mockRemittanceGroupBy = vi.fn();
 
-vi.mock('../../index.js', () => ({
-  prisma: {
+vi.mock('../../index.js', () => {
+  const prisma: any = {
     payment: {
       aggregate: (...args: any[]) => mockPaymentAggregate(...args),
       findMany: (...args: any[]) => mockPaymentFindMany(...args),
+      groupBy: (...args: any[]) => mockPaymentGroupBy(...args),
     },
     agentRemittance: {
       aggregate: (...args: any[]) => mockRemittanceAggregate(...args),
       create: (...args: any[]) => mockRemittanceCreate(...args),
       findMany: (...args: any[]) => mockRemittanceFindMany(...args),
       count: (...args: any[]) => mockRemittanceCount(...args),
+      groupBy: (...args: any[]) => mockRemittanceGroupBy(...args),
     },
     user: {
       findUnique: (...args: any[]) => mockUserFindUnique(...args),
       findMany: (...args: any[]) => mockUserFindMany(...args),
     },
-  },
-  redis: {},
-}));
+    $queryRaw: async () => [],
+  };
+  prisma.$transaction = (fn: (tx: any) => unknown) => fn(prisma);
+  return { prisma, redis: {} };
+});
 
 import {
   getUnremittedBalance,
@@ -246,40 +252,31 @@ describe('Property 13: Agent balances ordering and flagging', () => {
 
           if (uniqueAgents.length === 0) return;
 
-          // Mock distinct agents with collections
-          mockPaymentFindMany.mockResolvedValue(
-            uniqueAgents.map((a) => ({ collectedBy: a.agentId })),
+          mockPaymentGroupBy.mockResolvedValue(
+            uniqueAgents.map((a) => ({
+              collectedBy: a.agentId,
+              _sum: { amount: new Prisma.Decimal(a.collected) },
+              _max: { createdAt: new Date() },
+              _count: { _all: 1 },
+            })),
+          );
+          mockRemittanceGroupBy.mockResolvedValue(
+            uniqueAgents.map((a) => ({
+              agentId: a.agentId,
+              _sum: { amount: new Prisma.Decimal(a.remitted) },
+              _max: { createdAt: new Date() },
+            })),
           );
 
-          // Mock user details
-          mockUserFindMany.mockResolvedValue(
+          // First call: active pickup agents; second: names of everyone listed.
+          mockUserFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce(
             uniqueAgents.map((a) => ({
               id: a.agentId,
               name: `Agent-${a.agentId.slice(0, 4)}`,
               email: `agent-${a.agentId.slice(0, 4)}@test.com`,
+              isActive: true,
             })),
           );
-
-          // Mock balance calculations for each agent
-          let callIdx = 0;
-          mockPaymentAggregate.mockImplementation(async () => {
-            const agent = uniqueAgents[callIdx];
-            const result = {
-              _sum: { amount: new Prisma.Decimal(agent?.collected ?? 0) },
-            };
-            callIdx++;
-            return result;
-          });
-
-          let remCallIdx = 0;
-          mockRemittanceAggregate.mockImplementation(async () => {
-            const agent = uniqueAgents[remCallIdx];
-            const result = {
-              _sum: { amount: new Prisma.Decimal(agent?.remitted ?? 0) },
-            };
-            remCallIdx++;
-            return result;
-          });
 
           const result = await getAgentBalances();
 
@@ -288,6 +285,12 @@ describe('Property 13: Agent balances ordering and flagging', () => {
             const prev = Number(result[i - 1].unremittedBalance);
             const curr = Number(result[i].unremittedBalance);
             expect(prev).toBeGreaterThanOrEqual(curr);
+          }
+
+          expect(result).toHaveLength(uniqueAgents.length);
+          for (const entry of result) {
+            const source = uniqueAgents.find((a) => a.agentId === entry.agent.id)!;
+            expect(Number(entry.unremittedBalance)).toBeCloseTo(source.collected - source.remitted, 2);
           }
 
           // Verify flagging
@@ -367,23 +370,75 @@ describe('getAgentBalances — zero-balance agent not flagged', () => {
   it('agent with zero un-remitted balance is not flagged as pending', async () => {
     const agentId = '00000000-0000-0000-0000-000000000001';
 
-    mockPaymentFindMany.mockResolvedValue([{ collectedBy: agentId }]);
-    mockUserFindMany.mockResolvedValue([
-      { id: agentId, name: 'Agent', email: 'agent@test.com' },
-    ]);
-
     // Collections = 500, Remittances = 500 → balance = 0
-    mockPaymentAggregate.mockResolvedValue({
-      _sum: { amount: new Prisma.Decimal(500) },
-    });
-    mockRemittanceAggregate.mockResolvedValue({
-      _sum: { amount: new Prisma.Decimal(500) },
-    });
+    mockPaymentGroupBy.mockResolvedValue([
+      { collectedBy: agentId, _sum: { amount: new Prisma.Decimal(500) }, _max: { createdAt: new Date() }, _count: { _all: 2 } },
+    ]);
+    mockRemittanceGroupBy.mockResolvedValue([
+      { agentId, _sum: { amount: new Prisma.Decimal(500) }, _max: { createdAt: new Date() } },
+    ]);
+    mockUserFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: agentId, name: 'Agent', email: 'agent@test.com', isActive: true },
+    ]);
 
     const result = await getAgentBalances();
 
     expect(result).toHaveLength(1);
     expect(Number(result[0].unremittedBalance)).toBe(0);
     expect(result[0].pending).toBe(false);
+  });
+});
+
+describe('getAgentBalances — pickup agents with no money yet', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('lists an active pickup agent at ₹0 even before their first collection', async () => {
+    const agentId = '00000000-0000-0000-0000-000000000002';
+    mockPaymentGroupBy.mockResolvedValue([]);
+    mockRemittanceGroupBy.mockResolvedValue([]);
+    mockUserFindMany
+      .mockResolvedValueOnce([{ id: agentId }])
+      .mockResolvedValueOnce([{ id: agentId, name: 'New Agent', email: 'new@test.com', isActive: true }]);
+
+    const result = await getAgentBalances();
+
+    expect(result).toHaveLength(1);
+    expect(result[0].agent.name).toBe('New Agent');
+    expect(Number(result[0].unremittedBalance)).toBe(0);
+    expect(result[0].pending).toBe(false);
+  });
+});
+
+describe('recordRemittance — full handover clears the balance', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('returns a zero balance after receiving everything the agent holds', async () => {
+    const agentId = '00000000-0000-0000-0000-000000000003';
+    mockUserFindUnique.mockResolvedValue({ id: agentId, name: 'Ravi', role: 'delivery_agent' });
+    mockPaymentAggregate.mockResolvedValue({ _sum: { amount: new Prisma.Decimal(1250) } });
+    mockRemittanceAggregate.mockResolvedValue({ _sum: { amount: new Prisma.Decimal(250) } });
+    mockRemittanceCreate.mockImplementation(async ({ data }: any) => ({ id: 'rem-9', ...data }));
+
+    const result = await recordRemittance(
+      { agentId, amount: 1000, paymentMethod: 'cash', remittanceDate: '2026-12-21' },
+      '00000000-0000-0000-0000-000000000099',
+    );
+
+    expect(Number(result.balanceAfter)).toBe(0);
+  });
+
+  it('refuses when the agent holds nothing', async () => {
+    const agentId = '00000000-0000-0000-0000-000000000004';
+    mockUserFindUnique.mockResolvedValue({ id: agentId, name: 'Ravi', role: 'delivery_agent' });
+    mockPaymentAggregate.mockResolvedValue({ _sum: { amount: new Prisma.Decimal(300) } });
+    mockRemittanceAggregate.mockResolvedValue({ _sum: { amount: new Prisma.Decimal(300) } });
+
+    await expect(
+      recordRemittance(
+        { agentId, amount: 10, paymentMethod: 'cash', remittanceDate: '2026-12-21' },
+        '00000000-0000-0000-0000-000000000099',
+      ),
+    ).rejects.toThrow('has no cash to hand over');
+    expect(mockRemittanceCreate).not.toHaveBeenCalled();
   });
 });
