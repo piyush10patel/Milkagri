@@ -1,27 +1,41 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { buildGroqRequestBody, buildPrompt, normalizeModelRows, sanitizeFarmerNames } from './cloudVisionProvider.js';
+import { buildRequestBody, buildPrompt, failureMessage, normalizeModelRows, sanitizeFarmerNames } from './cloudVisionProvider.js';
 
-describe('buildGroqRequestBody', () => {
+describe('buildRequestBody', () => {
   afterEach(() => {
-    delete process.env.GROQ_REASONING_EFFORT;
+    delete process.env.OPENROUTER_REASONING_EFFORT;
   });
 
-  it('hides reasoning for Qwen models so JSON mode is accepted', () => {
-    const body = buildGroqRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA');
-    expect(body).toMatchObject({ reasoning_format: 'hidden', reasoning_effort: 'none', response_format: { type: 'json_object' } });
+  it('asks for JSON, only from hosts that support it, with reasoning off by default', () => {
+    const body = buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA');
+    expect(body).toMatchObject({
+      model: 'qwen/qwen3.8-27b',
+      response_format: { type: 'json_object' },
+      provider: { require_parameters: true },
+      reasoning: { enabled: false },
+    });
   });
 
-  it('honours a valid GROQ_REASONING_EFFORT and ignores an invalid one', () => {
-    process.env.GROQ_REASONING_EFFORT = 'low';
-    expect(buildGroqRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA').reasoning_effort).toBe('low');
-    process.env.GROQ_REASONING_EFFORT = 'extreme';
-    expect(buildGroqRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA').reasoning_effort).toBe('none');
+  it('honours a valid OPENROUTER_REASONING_EFFORT and ignores an invalid one', () => {
+    process.env.OPENROUTER_REASONING_EFFORT = 'low';
+    expect(buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA').reasoning).toEqual({ effort: 'low', exclude: true });
+    process.env.OPENROUTER_REASONING_EFFORT = 'extreme';
+    expect(buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA').reasoning).toEqual({ enabled: false });
   });
 
-  it('sends no reasoning params to non-Qwen models', () => {
-    const body = buildGroqRequestBody('meta-llama/llama-4-scout-17b-16e-instruct', 'image/png', 'AAAA');
-    expect(body).not.toHaveProperty('reasoning_format');
-    expect(body).not.toHaveProperty('reasoning_effort');
+  it('sends no reasoning setting when the effort is "default"', () => {
+    process.env.OPENROUTER_REASONING_EFFORT = 'default';
+    expect(buildRequestBody('google/gemini-3.5-flash', 'image/png', 'AAAA')).not.toHaveProperty('reasoning');
+  });
+});
+
+describe('failureMessage', () => {
+  it('explains the common OpenRouter failures', () => {
+    expect(failureMessage(401)).toMatch(/OPENROUTER_API_KEY/);
+    expect(failureMessage(402)).toMatch(/out of credits/);
+    expect(failureMessage(429)).toMatch(/rate limit/);
+    expect(failureMessage(503)).toBe('AI OCR request failed (503).');
+    expect(failureMessage(NaN)).toBe('AI OCR request failed.');
   });
 });
 
@@ -93,8 +107,8 @@ describe('buildPrompt', () => {
     expect(buildPrompt([])).not.toContain('registered in this village');
   });
 
-  it('puts the hints into the request sent to Groq', () => {
-    const body = buildGroqRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA', ['Mohan Lal']) as {
+  it('puts the hints into the request sent to the AI', () => {
+    const body = buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA', ['Mohan Lal']) as {
       messages: Array<{ content: Array<{ type: string; text?: string }> }>;
     };
     expect(body.messages[0].content[0].text).toContain('- Mohan Lal');

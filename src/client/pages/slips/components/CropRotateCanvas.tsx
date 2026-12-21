@@ -20,7 +20,7 @@ type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se';
 const DEFAULT_BOX: CropBox = { x: 0.05, y: 0.05, width: 0.9, height: 0.9 };
 
 // Longest edge of the exported crop. Large enough for handwriting to stay
-// legible to the vision model, small enough to stay well under Groq's
+// legible to the vision model, small enough to stay well under the AI provider's
 // base64 image limit.
 const EXPORT_MAX_EDGE = 2048;
 const EXPORT_MAX_BYTES = 2.5 * 1024 * 1024;

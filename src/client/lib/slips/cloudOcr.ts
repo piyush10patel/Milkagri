@@ -1,4 +1,4 @@
-// Client for AI (Groq) slip scanning. The model call and its API key live
+// Client for AI (OpenRouter) slip scanning. The model call and its API key live
 // server-side only (see src/server/modules/slips) — this module never sees
 // a credential.
 

@@ -1,14 +1,14 @@
 /**
- * Cloud OCR for slip photos via Groq's OpenAI-compatible vision API.
- * GROQ_API_KEY is read only here, server-side — it never reaches the client
- * or a response body.
+ * Cloud OCR for slip photos via OpenRouter's OpenAI-compatible chat API.
+ * OPENROUTER_API_KEY is read only here, server-side — it never reaches the
+ * client or a response body.
  */
 
 import { AppError } from '../../lib/errors.js';
 import type { CloudOcrStatus, CloudSlipResult, CloudSlipRow } from './slips.types.js';
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-// Qwen's vision models read handwriting and Devanagari markedly better than Llama 4 Scout.
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+// Qwen's vision models read handwriting and Devanagari well and are cheap.
 const DEFAULT_MODEL = 'qwen/qwen3.8-27b';
 const REASONING_EFFORTS = new Set(['none', 'default', 'low', 'medium', 'high']);
 const REQUEST_TIMEOUT_MS = 45_000;
@@ -56,22 +56,24 @@ ${OUTPUT_FORMAT}`;
 }
 
 function getModel(): string {
-  return process.env.GROQ_VISION_MODEL?.trim() || DEFAULT_MODEL;
+  return process.env.OPENROUTER_VISION_MODEL?.trim() || DEFAULT_MODEL;
 }
 
 /**
- * Qwen models on Groq reason before answering. With JSON mode Groq rejects
- * the default "raw" reasoning format (it would put <think> text in the
- * content), so the reasoning is hidden. Effort defaults to "none": plain
- * transcription gains little from it and it costs seconds per slip.
+ * OpenRouter's unified reasoning switch. Effort defaults to "none": plain
+ * transcription gains little from thinking and it costs seconds per slip.
+ * "default" sends nothing and leaves it to the model — needed for models
+ * that always reason and reject reasoning being turned off.
  */
-function reasoningParams(model: string): Record<string, string> {
-  if (!model.startsWith('qwen/')) return {};
-  const effort = process.env.GROQ_REASONING_EFFORT?.trim() ?? '';
-  return { reasoning_format: 'hidden', reasoning_effort: REASONING_EFFORTS.has(effort) ? effort : 'none' };
+function reasoningParams(): Record<string, unknown> {
+  const raw = process.env.OPENROUTER_REASONING_EFFORT?.trim() ?? '';
+  const effort = REASONING_EFFORTS.has(raw) ? raw : 'none';
+  if (effort === 'default') return {};
+  if (effort === 'none') return { reasoning: { enabled: false } };
+  return { reasoning: { effort, exclude: true } };
 }
 
-export function buildGroqRequestBody(
+export function buildRequestBody(
   model: string,
   mimeType: string,
   imageBase64: string,
@@ -81,7 +83,9 @@ export function buildGroqRequestBody(
     model,
     temperature: 0,
     response_format: { type: 'json_object' },
-    ...reasoningParams(model),
+    // Only route to hosts of this model that honour JSON mode.
+    provider: { require_parameters: true },
+    ...reasoningParams(),
     messages: [
       {
         role: 'user',
@@ -95,11 +99,11 @@ export function buildGroqRequestBody(
 }
 
 export function isCloudVisionConfigured(): boolean {
-  return Boolean(process.env.GROQ_API_KEY?.trim());
+  return Boolean(process.env.OPENROUTER_API_KEY?.trim());
 }
 
 export function getCloudOcrStatus(): CloudOcrStatus {
-  return { configured: isCloudVisionConfigured(), provider: 'groq', model: getModel() };
+  return { configured: isCloudVisionConfigured(), provider: 'openrouter', model: getModel() };
 }
 
 function asCell(value: unknown): string {
@@ -141,12 +145,27 @@ export function normalizeModelRows(content: string): CloudSlipRow[] {
     .filter((row) => row.name !== '' || row.whole !== '' || row.tally !== '');
 }
 
+export function failureMessage(status: number): string {
+  switch (status) {
+    case 401:
+      return 'AI OCR rejected the server API key — check OPENROUTER_API_KEY.';
+    case 402:
+      return 'OpenRouter account is out of credits — top it up to keep scanning.';
+    case 429:
+      return 'AI OCR rate limit reached — try again in a minute.';
+    default:
+      return Number.isFinite(status) && status > 0
+        ? `AI OCR request failed (${status}).`
+        : 'AI OCR request failed.';
+  }
+}
+
 export async function analyzeSlipImage(
   image: Buffer,
   mimeType: string,
   farmerNames: string[] = [],
 ): Promise<CloudSlipResult> {
-  const apiKey = process.env.GROQ_API_KEY?.trim();
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) {
     throw new AppError('Cloud OCR is not configured on this server.', 503, 'CLOUD_OCR_UNAVAILABLE');
   }
@@ -159,11 +178,11 @@ export async function analyzeSlipImage(
 
   let response: Response;
   try {
-    response = await fetch(GROQ_URL, {
+    response = await fetch(OPENROUTER_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      body: JSON.stringify(buildGroqRequestBody(model, mimeType, image.toString('base64'), farmerNames)),
+      body: JSON.stringify(buildRequestBody(model, mimeType, image.toString('base64'), farmerNames)),
     });
   } catch (err) {
     const timedOut = (err as Error).name === 'TimeoutError';
@@ -176,17 +195,19 @@ export async function analyzeSlipImage(
 
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
-    console.error(`[slips] Groq OCR failed: ${response.status} ${detail.slice(0, 500)}`);
-    const message =
-      response.status === 401
-        ? 'AI OCR rejected the server API key — check GROQ_API_KEY.'
-        : response.status === 429
-          ? 'AI OCR rate limit reached — try again in a minute.'
-          : `AI OCR request failed (${response.status}).`;
-    throw new AppError(message, 502, 'CLOUD_OCR_FAILED');
+    console.error(`[slips] OpenRouter OCR failed: ${response.status} ${detail.slice(0, 500)}`);
+    throw new AppError(failureMessage(response.status), 502, 'CLOUD_OCR_FAILED');
   }
 
-  const body = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  const body = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { code?: number; message?: string };
+  };
+  // OpenRouter can report an upstream failure inside a 200 response.
+  if (body.error) {
+    console.error(`[slips] OpenRouter OCR failed: ${body.error.code ?? '?'} ${String(body.error.message).slice(0, 500)}`);
+    throw new AppError(failureMessage(Number(body.error.code)), 502, 'CLOUD_OCR_FAILED');
+  }
   const content = body.choices?.[0]?.message?.content ?? '';
 
   return { rows: normalizeModelRows(content), model, latencyMs: Date.now() - startedAt };

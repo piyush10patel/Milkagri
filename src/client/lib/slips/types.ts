@@ -128,6 +128,6 @@ export interface CloudSlipResult {
 
 export interface CloudOcrStatus {
   configured: boolean;
-  provider: 'groq';
+  provider: 'openrouter';
   model: string;
 }

@@ -7,7 +7,7 @@ import * as controller from './slips.controller.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  // Groq caps base64 image payloads at 4MB; base64 inflates by ~33%. The
+  // Keep uploads small: vision providers cap image payloads and base64 inflates by ~33%. The
   // client sends a cropped, resized JPEG, normally well under 1MB.
   limits: { fileSize: 3 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
