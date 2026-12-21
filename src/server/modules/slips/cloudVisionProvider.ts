@@ -1,17 +1,18 @@
 /**
- * Cloud OCR for slip photos via OpenRouter's OpenAI-compatible chat API.
- * OPENROUTER_API_KEY is read only here, server-side — it never reaches the
+ * Cloud OCR for slip photos via Together AI's OpenAI-compatible chat API.
+ * TOGETHER_API_KEY is read only here, server-side — it never reaches the
  * client or a response body.
  */
 
 import { AppError } from '../../lib/errors.js';
 import type { CloudOcrStatus, CloudSlipResult, CloudSlipRow } from './slips.types.js';
 
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-// Qwen's vision models read handwriting and Devanagari well and are cheap.
-const DEFAULT_MODEL = 'qwen/qwen3.8-27b';
-const REASONING_EFFORTS = new Set(['none', 'default', 'low', 'medium', 'high']);
-const REQUEST_TIMEOUT_MS = 45_000;
+const TOGETHER_URL = 'https://api.together.xyz/v1/chat/completions';
+// Together's recommended serverless vision model; cheap and reads Devanagari.
+const DEFAULT_MODEL = 'Qwen/Qwen3.5-9B';
+const REQUEST_TIMEOUT_MS = 60_000;
+// A full slip is ~200 short rows at most; leave room so the JSON never truncates.
+const MAX_OUTPUT_TOKENS = 8_000;
 const MAX_ROWS = 200;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -56,22 +57,38 @@ ${OUTPUT_FORMAT}`;
 }
 
 function getModel(): string {
-  return process.env.OPENROUTER_VISION_MODEL?.trim() || DEFAULT_MODEL;
+  return process.env.TOGETHER_VISION_MODEL?.trim() || DEFAULT_MODEL;
 }
 
 /**
- * OpenRouter's unified reasoning switch. Effort defaults to "none": plain
- * transcription gains little from thinking and it costs seconds per slip.
- * "default" sends nothing and leaves it to the model — needed for models
- * that always reason and reject reasoning being turned off.
+ * Together's hybrid models (Qwen3.5, Kimi, GLM) think by default. Plain
+ * transcription gains little from it and it costs seconds and tokens per
+ * slip, so it is off unless TOGETHER_REASONING=default, which sends nothing
+ * and leaves it to the model (for models that reject the switch).
  */
 function reasoningParams(): Record<string, unknown> {
-  const raw = process.env.OPENROUTER_REASONING_EFFORT?.trim() ?? '';
-  const effort = REASONING_EFFORTS.has(raw) ? raw : 'none';
-  if (effort === 'default') return {};
-  if (effort === 'none') return { reasoning: { enabled: false } };
-  return { reasoning: { effort, exclude: true } };
+  return process.env.TOGETHER_REASONING?.trim() === 'default' ? {} : { reasoning: { enabled: false } };
 }
+
+/** Constrains the model's output to the row shape normalizeModelRows expects. */
+const SLIP_SCHEMA = {
+  type: 'object',
+  properties: {
+    rows: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          whole: { type: 'string' },
+          tally: { type: 'string' },
+        },
+        required: ['name', 'whole', 'tally'],
+      },
+    },
+  },
+  required: ['rows'],
+};
 
 export function buildRequestBody(
   model: string,
@@ -82,9 +99,8 @@ export function buildRequestBody(
   return {
     model,
     temperature: 0,
-    response_format: { type: 'json_object' },
-    // Only route to hosts of this model that honour JSON mode.
-    provider: { require_parameters: true },
+    max_tokens: MAX_OUTPUT_TOKENS,
+    response_format: { type: 'json_schema', json_schema: { name: 'slip_rows', schema: SLIP_SCHEMA } },
     ...reasoningParams(),
     messages: [
       {
@@ -99,11 +115,11 @@ export function buildRequestBody(
 }
 
 export function isCloudVisionConfigured(): boolean {
-  return Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  return Boolean(process.env.TOGETHER_API_KEY?.trim());
 }
 
 export function getCloudOcrStatus(): CloudOcrStatus {
-  return { configured: isCloudVisionConfigured(), provider: 'openrouter', model: getModel() };
+  return { configured: isCloudVisionConfigured(), provider: 'together', model: getModel() };
 }
 
 function asCell(value: unknown): string {
@@ -113,7 +129,9 @@ function asCell(value: unknown): string {
 }
 
 /** Model output is untrusted — keep only well-formed rows, coerced to strings. */
-export function normalizeModelRows(content: string): CloudSlipRow[] {
+export function normalizeModelRows(rawContent: string): CloudSlipRow[] {
+  // Some reasoning models inline their thinking as <think>…</think> before the JSON.
+  const content = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
@@ -148,11 +166,13 @@ export function normalizeModelRows(content: string): CloudSlipRow[] {
 export function failureMessage(status: number): string {
   switch (status) {
     case 401:
-      return 'AI OCR rejected the server API key — check OPENROUTER_API_KEY.';
+      return 'AI OCR rejected the server API key — check TOGETHER_API_KEY.';
     case 402:
-      return 'OpenRouter account is out of credits — top it up to keep scanning.';
+      return 'Together AI account is out of credits — top it up to keep scanning.';
     case 429:
       return 'AI OCR rate limit reached — try again in a minute.';
+    case 503:
+      return 'AI OCR service is busy — try again in a minute.';
     default:
       return Number.isFinite(status) && status > 0
         ? `AI OCR request failed (${status}).`
@@ -165,7 +185,7 @@ export async function analyzeSlipImage(
   mimeType: string,
   farmerNames: string[] = [],
 ): Promise<CloudSlipResult> {
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  const apiKey = process.env.TOGETHER_API_KEY?.trim();
   if (!apiKey) {
     throw new AppError('Cloud OCR is not configured on this server.', 503, 'CLOUD_OCR_UNAVAILABLE');
   }
@@ -178,7 +198,7 @@ export async function analyzeSlipImage(
 
   let response: Response;
   try {
-    response = await fetch(OPENROUTER_URL, {
+    response = await fetch(TOGETHER_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -195,7 +215,7 @@ export async function analyzeSlipImage(
 
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
-    console.error(`[slips] OpenRouter OCR failed: ${response.status} ${detail.slice(0, 500)}`);
+    console.error(`[slips] Together AI OCR failed: ${response.status} ${detail.slice(0, 500)}`);
     throw new AppError(failureMessage(response.status), 502, 'CLOUD_OCR_FAILED');
   }
 
@@ -203,9 +223,9 @@ export async function analyzeSlipImage(
     choices?: Array<{ message?: { content?: string } }>;
     error?: { code?: number; message?: string };
   };
-  // OpenRouter can report an upstream failure inside a 200 response.
+  // Some failures arrive inside a 200 response.
   if (body.error) {
-    console.error(`[slips] OpenRouter OCR failed: ${body.error.code ?? '?'} ${String(body.error.message).slice(0, 500)}`);
+    console.error(`[slips] Together AI OCR failed: ${body.error.code ?? '?'} ${String(body.error.message).slice(0, 500)}`);
     throw new AppError(failureMessage(Number(body.error.code)), 502, 'CLOUD_OCR_FAILED');
   }
   const content = body.choices?.[0]?.message?.content ?? '';

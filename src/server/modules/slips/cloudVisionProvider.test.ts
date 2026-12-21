@@ -3,43 +3,51 @@ import { buildRequestBody, buildPrompt, failureMessage, normalizeModelRows, sani
 
 describe('buildRequestBody', () => {
   afterEach(() => {
-    delete process.env.OPENROUTER_REASONING_EFFORT;
+    delete process.env.TOGETHER_REASONING;
   });
 
-  it('asks for JSON, only from hosts that support it, with reasoning off by default', () => {
-    const body = buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA');
+  it('constrains output to the slip row schema with reasoning off by default', () => {
+    const body = buildRequestBody('Qwen/Qwen3.5-9B', 'image/jpeg', 'AAAA');
     expect(body).toMatchObject({
-      model: 'qwen/qwen3.8-27b',
-      response_format: { type: 'json_object' },
-      provider: { require_parameters: true },
+      model: 'Qwen/Qwen3.5-9B',
+      temperature: 0,
       reasoning: { enabled: false },
+      response_format: { type: 'json_schema', json_schema: { name: 'slip_rows' } },
     });
+    const schema = (body.response_format as { json_schema: { schema: { required: string[] } } }).json_schema.schema;
+    expect(schema.required).toEqual(['rows']);
   });
 
-  it('honours a valid OPENROUTER_REASONING_EFFORT and ignores an invalid one', () => {
-    process.env.OPENROUTER_REASONING_EFFORT = 'low';
-    expect(buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA').reasoning).toEqual({ effort: 'low', exclude: true });
-    process.env.OPENROUTER_REASONING_EFFORT = 'extreme';
-    expect(buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA').reasoning).toEqual({ enabled: false });
+  it('sends the image as a base64 data URL', () => {
+    const body = buildRequestBody('Qwen/Qwen3.5-9B', 'image/png', 'AAAA') as {
+      messages: Array<{ content: Array<{ type: string; image_url?: { url: string } }> }>;
+    };
+    expect(body.messages[0].content[1].image_url?.url).toBe('data:image/png;base64,AAAA');
   });
 
-  it('sends no reasoning setting when the effort is "default"', () => {
-    process.env.OPENROUTER_REASONING_EFFORT = 'default';
-    expect(buildRequestBody('google/gemini-3.5-flash', 'image/png', 'AAAA')).not.toHaveProperty('reasoning');
+  it('leaves reasoning to the model when TOGETHER_REASONING is "default"', () => {
+    process.env.TOGETHER_REASONING = 'default';
+    expect(buildRequestBody('moonshotai/Kimi-K3', 'image/png', 'AAAA')).not.toHaveProperty('reasoning');
   });
 });
 
 describe('failureMessage', () => {
-  it('explains the common OpenRouter failures', () => {
-    expect(failureMessage(401)).toMatch(/OPENROUTER_API_KEY/);
+  it('explains the common Together AI failures', () => {
+    expect(failureMessage(401)).toMatch(/TOGETHER_API_KEY/);
     expect(failureMessage(402)).toMatch(/out of credits/);
     expect(failureMessage(429)).toMatch(/rate limit/);
-    expect(failureMessage(503)).toBe('AI OCR request failed (503).');
+    expect(failureMessage(503)).toMatch(/busy/);
+    expect(failureMessage(500)).toBe('AI OCR request failed (500).');
     expect(failureMessage(NaN)).toBe('AI OCR request failed.');
   });
 });
 
 describe('normalizeModelRows', () => {
+  it('ignores inline <think> reasoning before the JSON', () => {
+    const rows = normalizeModelRows('<think>row {1} looks like...</think>\n{"rows":[{"name":"Ram","whole":"१","tally":""}]}');
+    expect(rows).toEqual([{ name: 'Ram', whole: '१', tally: '' }]);
+  });
+
   it('keeps well-formed rows as raw strings', () => {
     const rows = normalizeModelRows(JSON.stringify({ rows: [{ name: 'रामलाल', whole: '१२', tally: '||' }] }));
     expect(rows).toEqual([{ name: 'रामलाल', whole: '१२', tally: '||' }]);

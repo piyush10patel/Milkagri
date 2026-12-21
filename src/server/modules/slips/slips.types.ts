@@ -18,6 +18,6 @@ export interface CloudSlipResult {
 
 export interface CloudOcrStatus {
   configured: boolean;
-  provider: 'openrouter';
+  provider: 'together';
   model: string;
 }
