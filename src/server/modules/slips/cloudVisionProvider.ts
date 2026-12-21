@@ -25,7 +25,7 @@ The slip may be printed or handwritten. Names are often handwritten, in Hindi (D
 Transcribe every farmer row from top to bottom. Rules:
 - Every row that has a quantity must be returned, even when its name is handwritten, faint or hard to read. Never drop a row and never leave "name" empty when anything is written there.
 - "name": the farmer's name in its original script. Devanagari stays Devanagari, English stays English. Never translate or transliterate.
-- "whole": the whole-number column exactly as written (Devanagari digits ०-९ or 0-9). Empty string if blank.
+- "whole": the whole-number column. These slips use traditional Hindi (Devanagari) numerals, so copy them as Devanagari digits exactly as written: ० १ २ ३ ४ ५ ६ ७ ८ ९ (= 0 1 2 3 4 5 6 7 8 9). Never convert them to English digits. Watch out: the Hindi one (१) looks like an English 9 — on these slips that shape is ONE (१), not nine. Use English digits only if that row is clearly written in English numerals. Empty string if blank.
 - "tally": one "|" character per tally stroke in the quarter column, e.g. "||" for two strokes. Empty string if there are none.
 - Do NOT add, compute or total anything. Skip header rows, total rows, dates and signatures.
 - Never invent a row that is not on the slip.`;

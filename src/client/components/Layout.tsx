@@ -39,8 +39,6 @@ import {
   UserCheck,
   Warehouse,
   FileText,
-  ScanLine,
-  ScanSearch,
 } from 'lucide-react';
 
 interface NavItem {
@@ -65,7 +63,6 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Milk Summary', to: '/orders/summary', permission: 'milk_summary', icon: <BarChart3 className="h-4 w-4" /> },
   { label: 'Milk Collection', to: '/milk-collections', permission: 'milk_collection', requiresAgentAssignment: 'collection', icon: <Milk className="h-4 w-4" /> },
   { label: 'Collection Routes', to: '/milk-collections/routes', permission: 'milk_collection', icon: <Navigation className="h-4 w-4" /> },
-  { label: 'OCR Preview', to: '/slips/ocr-preview', permission: 'milk_collection', requiresAgentAssignment: 'collection', icon: <ScanSearch className="h-4 w-4" /> },
   { label: 'Deliveries', to: '/deliveries', permission: 'deliveries', requiresAgentAssignment: 'delivery', icon: <Truck className="h-4 w-4" /> },
   { label: 'Routes', to: '/routes', permission: 'routes', icon: <MapPin className="h-4 w-4" /> },
   { label: 'Live GPS', to: '/tracking/live-gps', permission: 'live_gps', icon: <Navigation className="h-4 w-4" /> },
@@ -79,13 +76,6 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Audit Log', to: '/audit-logs', permission: 'audit_logs', icon: <FileText className="h-4 w-4" /> },
 ];
 
-// Role-gated rather than permission-gated — /slips/ingest itself is locked
-// to the delivery_agent role (see App.tsx RequireRole), so this item would
-// otherwise 404 for anyone else who happened to hold milk_collection.
-const FIELD_NAV_ITEMS: NavItem[] = [
-  { label: 'Slip Ingestion', to: '/slips/ingest', requiresAgentAssignment: 'collection', icon: <ScanLine className="h-4 w-4" /> },
-];
-
 // "Pickup" here means collecting payment from customers — a different job
 // from milk collection (villages/farmers, above). Named this way in the UI
 // specifically to not collide with "Milk Collection" / "Collection Routes".
@@ -95,7 +85,6 @@ const PICKUP_NAV_ITEMS: NavItem[] = [
   { label: 'Remittances', to: '/collections/remittances', permission: 'remittances', icon: <RefreshCw className="h-4 w-4" /> },
   { label: 'Agent Balances', to: '/collections/balances', permission: 'agent_balances', icon: <BookOpen className="h-4 w-4" /> },
   { label: 'My Pickups', to: '/collections/dashboard', permission: 'agent_collections_dashboard', requiresAgentAssignment: 'pickup', icon: <ClipboardCheck className="h-4 w-4" /> },
-  { label: 'My Pickup Work', to: '/collections/my-work', permission: 'agent_collections_dashboard', requiresAgentAssignment: 'pickup', icon: <Milk className="h-4 w-4" /> },
 ];
 
 function getVisibleItems(items: NavItem[], permissions: Set<string>, isSuperAdmin: boolean, user: User) {
@@ -183,7 +172,6 @@ export default function Layout() {
   const canViewNotifications = isSuperAdmin || permissions.has('notifications');
   const items = getVisibleItems(NAV_ITEMS, permissions, isSuperAdmin, user);
   const pickupItems = getVisibleItems(PICKUP_NAV_ITEMS, permissions, isSuperAdmin, user);
-  const fieldItems = user.role === 'delivery_agent' ? getVisibleItems(FIELD_NAV_ITEMS, permissions, isSuperAdmin, user) : [];
 
   return (
     <div className="min-h-screen bg-neutral-50 flex">
@@ -227,12 +215,6 @@ export default function Layout() {
             <>
               <div className="mx-4 my-1 border-t border-neutral-100" />
               <SidebarNav items={pickupItems} label="Pickup" />
-            </>
-          )}
-          {fieldItems.length > 0 && (
-            <>
-              <div className="mx-4 my-1 border-t border-neutral-100" />
-              <SidebarNav items={fieldItems} label="Field Tools" />
             </>
           )}
         </nav>

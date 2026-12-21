@@ -1,5 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { Camera, ImagePlus, Send, CheckCheck, WifiOff, Check } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
@@ -40,11 +39,11 @@ function defaultSession(): DeliverySession {
 }
 
 /**
- * The "Ingest AI" flow for one village: capture a slip photo, OCR + match
- * it against this village's farmers, let the user fix anything wrong, then
- * record. Recording writes through the same offline-first pipeline as the
- * dedicated /slips/ingest page (IndexedDB batch + entries, queued for sync),
- * so it works offline and syncs automatically once connectivity returns —
+ * The "Ingest AI" flow for one village: photograph a slip, let the AI read
+ * it and match rows to this village's farmers, let the user fix anything
+ * wrong, then record. Scanning needs a connection; recording writes to
+ * IndexedDB and the sync queue, so it still saves offline and syncs
+ * automatically once connectivity returns —
  * the sync listener runs globally (see Layout.tsx), not tied to this modal.
  */
 export function IngestAiModal({ villageId, villageName, farmers, date, onClose, onRecorded }: IngestAiModalProps) {
@@ -58,6 +57,17 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   const [entries, setEntries] = useState<SlipEntry[]>([]);
   const [recording, setRecording] = useState(false);
   const [recordedCount, setRecordedCount] = useState(0);
+  const [scanImageUrl, setScanImageUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!batch?.imageBlob) {
+      setScanImageUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(batch.imageBlob);
+    setScanImageUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [batch]);
 
   // Stable reference across renders — without this, every row's
   // FarmerCombobox treats "roster" as new on every keystroke anywhere in
@@ -242,13 +252,6 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
               </Button>
             )}
           </div>
-
-          <p className="text-xs text-neutral-500">
-            Slips reading badly?{' '}
-            <Link to="/slips/ocr-preview" className="font-medium text-primary-700 underline">
-              Test a photo in OCR Preview
-            </Link>
-          </p>
         </div>
       )}
 
@@ -278,6 +281,25 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
               Confirm all high-confidence ({highConfidenceCount})
             </Button>
           </div>
+
+          <details className="rounded-lg border border-neutral-200 bg-neutral-50 text-xs">
+            <summary className="cursor-pointer px-3 py-2 font-medium text-neutral-600">
+              What the AI read
+              {batch?.imageBlob ? ` · image sent ${Math.round(batch.imageBlob.size / 1024)} KB` : ''}
+            </summary>
+            <div className="grid gap-3 p-3 sm:grid-cols-[12rem_1fr]">
+              {scanImageUrl && (
+                <img src={scanImageUrl} alt="Slip sent to the AI" className="w-full rounded border border-neutral-200 bg-white" />
+              )}
+              <ol className="space-y-1 font-mono text-[11px] text-neutral-700 list-decimal pl-5">
+                {entries.map((entry) => (
+                  <li key={entry.id} className="break-words">
+                    {entry.raw_ocr.rawName || '(no name)'} · {entry.raw_ocr.rawWhole || '–'} · {entry.raw_ocr.rawTally || '–'}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </details>
 
           <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
             {entries.map((entry) => (

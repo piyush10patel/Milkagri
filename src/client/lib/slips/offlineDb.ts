@@ -1,7 +1,8 @@
 // IndexedDB persistence for the offline slip-ingestion feature.
 //
 // Four stores, matching the audit-trail requirements:
-//  - farmers_roster: cached village roster, synced from the server when online
+//  - farmers_roster / roster_meta: no longer written; kept so existing
+//                     on-device databases open without a schema migration
 //  - slip_batches:   one record per captured slip image + its workflow status
 //  - slip_entries:   one record per farmer row extracted from a batch, with
 //                     raw_ocr preserved alongside the verified_* fields so
@@ -9,7 +10,6 @@
 //  - sync_queue:      ordered, idempotent upload queue with retry bookkeeping
 
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { measureAsync } from '@/lib/perfMonitor';
 import type { FarmerRosterEntry, RosterMeta, SlipBatch, SlipEntry, SyncQueueItem } from './types';
 
 const DB_NAME = 'milkagri-slips';
@@ -66,59 +66,6 @@ function getDb(): Promise<IDBPDatabase<SlipsDBSchema>> {
 }
 
 // ---------------------------------------------------------------------------
-// Farmer roster
-// ---------------------------------------------------------------------------
-
-export async function replaceFarmerRoster(farmers: FarmerRosterEntry[]): Promise<void> {
-  const db = await getDb();
-  const tx = db.transaction(['farmers_roster', 'roster_meta'], 'readwrite');
-  const rosterStore = tx.objectStore('farmers_roster');
-  // Fire every request immediately and await once at the end — IndexedDB
-  // processes requests within a transaction in the order they were made,
-  // so this clear-then-puts ordering is preserved without needing to
-  // await between them. Awaiting each one individually in a loop (the
-  // previous shape here) serializes what should be one batched write, and
-  // risks the transaction auto-committing early on stricter engines.
-  await Promise.all([
-    rosterStore.clear(),
-    ...farmers.map((farmer) => rosterStore.put(farmer)),
-    tx.objectStore('roster_meta').put({
-      id: 'meta',
-      syncedAt: Date.now(),
-      farmerCount: farmers.length,
-    }),
-    tx.done,
-  ]);
-}
-
-export async function getAllFarmers(): Promise<FarmerRosterEntry[]> {
-  return measureAsync('idb_query', async () => {
-    const db = await getDb();
-    return db.getAll('farmers_roster');
-  });
-}
-
-export async function getFarmersByVillage(villageId: string): Promise<FarmerRosterEntry[]> {
-  const db = await getDb();
-  return db.getAllFromIndex('farmers_roster', 'by-village', villageId);
-}
-
-export async function addFarmerAlias(farmerId: string, alias: string): Promise<void> {
-  const db = await getDb();
-  const farmer = await db.get('farmers_roster', farmerId);
-  if (!farmer) return;
-  const trimmed = alias.trim();
-  if (!trimmed || farmer.aliases.includes(trimmed)) return;
-  farmer.aliases = [...farmer.aliases, trimmed];
-  await db.put('farmers_roster', farmer);
-}
-
-export async function getRosterMeta(): Promise<RosterMeta | undefined> {
-  const db = await getDb();
-  return db.get('roster_meta', 'meta');
-}
-
-// ---------------------------------------------------------------------------
 // Slip batches
 // ---------------------------------------------------------------------------
 
@@ -130,12 +77,6 @@ export async function putSlipBatch(batch: SlipBatch): Promise<void> {
 export async function getSlipBatch(id: string): Promise<SlipBatch | undefined> {
   const db = await getDb();
   return db.get('slip_batches', id);
-}
-
-export async function listSlipBatches(): Promise<SlipBatch[]> {
-  const db = await getDb();
-  const all = await db.getAll('slip_batches');
-  return all.sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export async function listSlipBatchesByStatus(status: SlipBatch['status']): Promise<SlipBatch[]> {

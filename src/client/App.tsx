@@ -54,11 +54,8 @@ const AdminCollectionOverviewPage = React.lazy(() => import('@/pages/collections
 const AgentRemittancePage = React.lazy(() => import('@/pages/collections/AgentRemittancePage'));
 const AgentBalancesPage = React.lazy(() => import('@/pages/collections/AgentBalancesPage'));
 const AgentCollectionDashboardPage = React.lazy(() => import('@/pages/collections/AgentCollectionDashboardPage'));
-const AgentCollectionWorkPage = React.lazy(() => import('@/pages/collections/AgentCollectionWorkPage'));
 const PermissionMatrixPage = React.lazy(() => import('@/pages/settings/PermissionMatrixPage'));
 const AgentsManagementPage = React.lazy(() => import('@/pages/collections/AgentsManagementPage'));
-const SlipIngestPage = React.lazy(() => import('@/pages/slips/SlipIngestPage'));
-const OcrPreviewPage = React.lazy(() => import('@/pages/slips/OcrPreviewPage'));
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
   const { user, loading } = useAuth();
@@ -192,10 +189,9 @@ export default function App() {
           <Route path="collections/remittances" element={<AgentRemittancePage />} />
           <Route path="collections/balances" element={<AgentBalancesPage />} />
           <Route path="collections/dashboard" element={<RequireAgentAssignment type="pickup"><AgentCollectionDashboardPage /></RequireAgentAssignment>} />
-          <Route path="collections/my-work" element={<RequireAgentAssignment type="pickup"><AgentCollectionWorkPage /></RequireAgentAssignment>} />
+          <Route path="collections/my-work" element={<Navigate to="/milk-collections" replace />} />
           <Route path="collections/agents-management" element={<AgentsManagementPage />} />
-          <Route path="slips/ingest" element={<RequireRole role="delivery_agent"><RequireAgentAssignment type="collection"><SlipIngestPage /></RequireAgentAssignment></RequireRole>} />
-          <Route path="slips/ocr-preview" element={<RequireAgentAssignment type="collection"><OcrPreviewPage /></RequireAgentAssignment>} />
+          <Route path="slips/*" element={<Navigate to="/milk-collections" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes></Suspense>

@@ -83,6 +83,12 @@ describe('buildPrompt', () => {
     expect(prompt.trim().endsWith('{"rows":[{"name":"...","whole":"...","tally":"..."}]}')).toBe(true);
   });
 
+  it('tells the model the slips use Hindi numerals and that १ is not 9', () => {
+    const prompt = buildPrompt([]);
+    expect(prompt).toContain('० १ २ ३ ४ ५ ६ ७ ८ ९');
+    expect(prompt).toContain('ONE (१), not nine');
+  });
+
   it('omits the farmer list when there are no names', () => {
     expect(buildPrompt([])).not.toContain('registered in this village');
   });

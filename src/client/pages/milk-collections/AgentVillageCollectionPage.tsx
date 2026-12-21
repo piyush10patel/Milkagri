@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ScanLine } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
+import { IngestAiModal } from './IngestAiModal';
 import { cn } from '@/lib/cn';
 
 type DeliverySession = 'morning' | 'evening';
@@ -49,7 +49,7 @@ export default function AgentVillageCollectionPage() {
   const { toast } = useToast();
   const date = todayStr();
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['milk-collections', date],
     queryFn: () => api.get<MilkCollectionSummary>(`/api/v1/milk-collections?date=${date}`),
   });
@@ -58,6 +58,7 @@ export default function AgentVillageCollectionPage() {
   const [selectedVillageId, setSelectedVillageId] = useState('');
   const [session, setSession] = useState<DeliverySession>(defaultSession());
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [ingestOpen, setIngestOpen] = useState(false);
 
   // Local, editable mirror of each farmer's quantities. Seeded from the
   // server response once, then only ever patched for the single row being
@@ -151,13 +152,14 @@ export default function AgentVillageCollectionPage() {
           <h1 className="text-xl font-semibold text-gray-900">{selectedVillage.name}</h1>
           <p className="text-sm text-gray-500">{date}</p>
         </div>
-        <Link
-          to={`/milk-collections/${selectedVillage.id}?date=${date}`}
+        <button
+          type="button"
+          onClick={() => setIngestOpen(true)}
           className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
         >
           <ScanLine className="h-4 w-4" />
-          Ingest AI / full detail
-        </Link>
+          Ingest AI
+        </button>
       </div>
 
       {villages.length > 1 && (
@@ -267,6 +269,16 @@ export default function AgentVillageCollectionPage() {
           </table>
         </div>
       </div>
+      {ingestOpen && (
+        <IngestAiModal
+          villageId={selectedVillage.id}
+          villageName={selectedVillage.name}
+          farmers={farmerRows.map((row) => ({ id: row.farmerId, name: row.farmerName, isActive: row.isActive }))}
+          date={date}
+          onClose={() => setIngestOpen(false)}
+          onRecorded={() => refetch()}
+        />
+      )}
     </div>
   );
 }
