@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { buildGroqRequestBody, normalizeModelRows } from './cloudVisionProvider.js';
+import { buildGroqRequestBody, buildPrompt, normalizeModelRows, sanitizeFarmerNames } from './cloudVisionProvider.js';
 
 describe('buildGroqRequestBody', () => {
   afterEach(() => {
@@ -57,5 +57,40 @@ describe('normalizeModelRows', () => {
 
   it('throws a 502 on unparseable output', () => {
     expect(() => normalizeModelRows('not json at all')).toThrow(/unreadable/);
+  });
+});
+
+describe('sanitizeFarmerNames', () => {
+  it('trims, collapses line breaks and quotes, and dedupes', () => {
+    expect(sanitizeFarmerNames(['  रामलाल ', 'Ramesh\nKumar', 'रामलाल', 'A"B'])).toEqual(['रामलाल', 'Ramesh Kumar', 'A B']);
+  });
+
+  it('ignores non-strings, empty names and non-array input', () => {
+    expect(sanitizeFarmerNames(['', 5, null, 'Mohan'])).toEqual(['Mohan']);
+    expect(sanitizeFarmerNames('Mohan')).toEqual([]);
+  });
+
+  it('caps name length and list size', () => {
+    expect(sanitizeFarmerNames(['x'.repeat(200)])[0]).toHaveLength(80);
+    expect(sanitizeFarmerNames(Array.from({ length: 1000 }, (_, i) => `F${i}`))).toHaveLength(400);
+  });
+});
+
+describe('buildPrompt', () => {
+  it('lists farmer names as hints when given', () => {
+    const prompt = buildPrompt(['रामलाल', 'Ramesh Kumar']);
+    expect(prompt).toContain('- रामलाल\n- Ramesh Kumar');
+    expect(prompt.trim().endsWith('{"rows":[{"name":"...","whole":"...","tally":"..."}]}')).toBe(true);
+  });
+
+  it('omits the farmer list when there are no names', () => {
+    expect(buildPrompt([])).not.toContain('registered in this village');
+  });
+
+  it('puts the hints into the request sent to Groq', () => {
+    const body = buildGroqRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA', ['Mohan Lal']) as {
+      messages: Array<{ content: Array<{ type: string; text?: string }> }>;
+    };
+    expect(body.messages[0].content[0].text).toContain('- Mohan Lal');
   });
 });

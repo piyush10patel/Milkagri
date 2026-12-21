@@ -15,17 +15,45 @@ const REQUEST_TIMEOUT_MS = 45_000;
 const MAX_ROWS = 200;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
-const PROMPT = `You are transcribing a photo of a milk-collection slip from an Indian village dairy.
+const MAX_FARMER_HINTS = 400;
+const MAX_NAME_LENGTH = 80;
+
+const BASE_PROMPT = `You are transcribing a photo of a milk-collection slip from an Indian village dairy.
 Each row records one farmer: their name, then a whole number of litres, then 0-3 short vertical tally strokes (each stroke = a quarter litre).
+The slip may be printed or handwritten. Names are often handwritten, in Hindi (Devanagari) or English.
 
 Transcribe every farmer row from top to bottom. Rules:
-- "name": exactly as written, in its original script. Devanagari stays Devanagari, English stays English. Never translate or transliterate.
+- Every row that has a quantity must be returned, even when its name is handwritten, faint or hard to read. Never drop a row and never leave "name" empty when anything is written there.
+- "name": the farmer's name in its original script. Devanagari stays Devanagari, English stays English. Never translate or transliterate.
 - "whole": the whole-number column exactly as written (Devanagari digits ०-९ or 0-9). Empty string if blank.
 - "tally": one "|" character per tally stroke in the quarter column, e.g. "||" for two strokes. Empty string if there are none.
 - Do NOT add, compute or total anything. Skip header rows, total rows, dates and signatures.
-- Never invent a row. If a cell is hard to read, give your best reading of the characters you actually see.
+- Never invent a row that is not on the slip.`;
 
-Respond with only JSON in this shape: {"rows":[{"name":"...","whole":"...","tally":"..."}]}`;
+const OUTPUT_FORMAT = `Respond with only JSON in this shape: {"rows":[{"name":"...","whole":"...","tally":"..."}]}`;
+
+/** Farmer names arrive from the client — keep them short, single-line and bounded. */
+export function sanitizeFarmerNames(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const names = new Set<string>();
+  for (const value of input) {
+    if (typeof value !== 'string') continue;
+    const name = value.replace(/[\r\n\t"`]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH);
+    if (name) names.add(name);
+    if (names.size >= MAX_FARMER_HINTS) break;
+  }
+  return [...names];
+}
+
+export function buildPrompt(farmerNames: string[]): string {
+  if (farmerNames.length === 0) return `${BASE_PROMPT}\n\n${OUTPUT_FORMAT}`;
+  return `${BASE_PROMPT}
+
+These are the farmers registered in this village. Use them to decipher hard-to-read handwriting: when a written name is recognisably one of them (even if spelled differently or in the other script), output the name exactly as it appears in this list. When it is not one of them, transcribe what is written. Do not add a row for a listed farmer who is not on the slip.
+${farmerNames.map((name) => `- ${name}`).join('\n')}
+
+${OUTPUT_FORMAT}`;
+}
 
 function getModel(): string {
   return process.env.GROQ_VISION_MODEL?.trim() || DEFAULT_MODEL;
@@ -43,7 +71,12 @@ function reasoningParams(model: string): Record<string, string> {
   return { reasoning_format: 'hidden', reasoning_effort: REASONING_EFFORTS.has(effort) ? effort : 'none' };
 }
 
-export function buildGroqRequestBody(model: string, mimeType: string, imageBase64: string): Record<string, unknown> {
+export function buildGroqRequestBody(
+  model: string,
+  mimeType: string,
+  imageBase64: string,
+  farmerNames: string[] = [],
+): Record<string, unknown> {
   return {
     model,
     temperature: 0,
@@ -53,7 +86,7 @@ export function buildGroqRequestBody(model: string, mimeType: string, imageBase6
       {
         role: 'user',
         content: [
-          { type: 'text', text: PROMPT },
+          { type: 'text', text: buildPrompt(farmerNames) },
           { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
         ],
       },
@@ -108,7 +141,11 @@ export function normalizeModelRows(content: string): CloudSlipRow[] {
     .filter((row) => row.name !== '' || row.whole !== '' || row.tally !== '');
 }
 
-export async function analyzeSlipImage(image: Buffer, mimeType: string): Promise<CloudSlipResult> {
+export async function analyzeSlipImage(
+  image: Buffer,
+  mimeType: string,
+  farmerNames: string[] = [],
+): Promise<CloudSlipResult> {
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
     throw new AppError('Cloud OCR is not configured on this server.', 503, 'CLOUD_OCR_UNAVAILABLE');
@@ -126,7 +163,7 @@ export async function analyzeSlipImage(image: Buffer, mimeType: string): Promise
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      body: JSON.stringify(buildGroqRequestBody(model, mimeType, image.toString('base64'))),
+      body: JSON.stringify(buildGroqRequestBody(model, mimeType, image.toString('base64'), farmerNames)),
     });
   } catch (err) {
     const timedOut = (err as Error).name === 'TimeoutError';

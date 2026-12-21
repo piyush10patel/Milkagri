@@ -19,6 +19,12 @@ type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se';
 
 const DEFAULT_BOX: CropBox = { x: 0.05, y: 0.05, width: 0.9, height: 0.9 };
 
+// Longest edge of the exported crop. Large enough for handwriting to stay
+// legible to the vision model, small enough to stay well under Groq's
+// base64 image limit.
+const EXPORT_MAX_EDGE = 2048;
+const EXPORT_MAX_BYTES = 2.5 * 1024 * 1024;
+
 /**
  * Crop + rotate step before OCR. Quick 90° buttons handle a sideways
  * photo; the fine slider handles deskewing a slip that was photographed at
@@ -54,11 +60,11 @@ export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateC
   // createImageBitmap's resize happens during decode (hardware-accelerated
   // where available) instead of decoding a full 12MP camera photo (~48MB
   // of raw pixels) and only then drawing it small — a real OOM risk on a
-  // low-RAM Android device. 1600px is comfortably more than OCR needs.
+  // low-RAM Android device. 2000px wide keeps handwriting legible.
   useEffect(() => {
     let cancelled = false;
     let bitmap: ImageBitmap | null = null;
-    createImageBitmap(imageBlob, { resizeWidth: 1600, resizeQuality: 'medium' }).then((result) => {
+    createImageBitmap(imageBlob, { resizeWidth: 2000, resizeQuality: 'high' }).then((result) => {
       if (cancelled) {
         result.close();
         return;
@@ -173,25 +179,55 @@ export function CropRotateCanvas({ imageBlob, onConfirm, onCancel }: CropRotateC
     dragRef.current = null;
   }
 
+  // Crops from the decoded photo at full resolution, not from the on-screen
+  // preview canvas, which is shrunk to fit the screen and would hand the
+  // vision model an image too small to read handwriting from.
   function handleConfirm() {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const img = imageRef.current;
+    if (!img) return;
+
+    const swapDimensions = quickRotation === 90 || quickRotation === 270;
+    const fullW = swapDimensions ? img.height : img.width;
+    const fullH = swapDimensions ? img.width : img.height;
+
+    const rotated = document.createElement('canvas');
+    rotated.width = fullW;
+    rotated.height = fullH;
+    const rotatedCtx = rotated.getContext('2d');
+    if (!rotatedCtx) return;
+    rotatedCtx.fillStyle = '#ffffff';
+    rotatedCtx.fillRect(0, 0, fullW, fullH);
+    rotatedCtx.translate(fullW / 2, fullH / 2);
+    rotatedCtx.rotate(((quickRotation + fineRotation) * Math.PI) / 180);
+    rotatedCtx.drawImage(img, -img.width / 2, -img.height / 2);
+
+    const pxX = Math.round(box.x * fullW);
+    const pxY = Math.round(box.y * fullH);
+    const pxW = Math.max(1, Math.round(box.width * fullW));
+    const pxH = Math.max(1, Math.round(box.height * fullH));
+    const outScale = Math.min(1, EXPORT_MAX_EDGE / Math.max(pxW, pxH));
 
     const cropCanvas = document.createElement('canvas');
-    const pxX = Math.round(box.x * canvas.width);
-    const pxY = Math.round(box.y * canvas.height);
-    const pxW = Math.round(box.width * canvas.width);
-    const pxH = Math.round(box.height * canvas.height);
-
-    cropCanvas.width = pxW;
-    cropCanvas.height = pxH;
+    cropCanvas.width = Math.round(pxW * outScale);
+    cropCanvas.height = Math.round(pxH * outScale);
     const ctx = cropCanvas.getContext('2d');
     if (!ctx) return;
-    ctx.drawImage(canvas, pxX, pxY, pxW, pxH, 0, 0, pxW, pxH);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(rotated, pxX, pxY, pxW, pxH, 0, 0, cropCanvas.width, cropCanvas.height);
+    // Free the full-size intermediate right away on low-RAM phones.
+    rotated.width = 0;
+    rotated.height = 0;
 
     cropCanvas.toBlob((blob) => {
-      if (blob) onConfirm(blob);
-    }, 'image/jpeg', 0.85);
+      if (!blob) return;
+      if (blob.size <= EXPORT_MAX_BYTES) {
+        onConfirm(blob);
+        return;
+      }
+      cropCanvas.toBlob((smaller) => {
+        if (smaller) onConfirm(smaller);
+      }, 'image/jpeg', 0.8);
+    }, 'image/jpeg', 0.92);
   }
 
   return (

@@ -30,10 +30,9 @@ import {
   listSyncQueue,
 } from '@/lib/slips/offlineDb';
 import { syncFarmerRoster } from '@/lib/slips/rosterSync';
-import { isOcrPackReady, downloadOcrPack, recognizeSlipImage } from '@/lib/slips/ocrService';
-import { matchFarmer } from '@/lib/slips/farmerMatcher';
+import { scanSlipToEntries } from '@/lib/slips/cloudOcr';
 import { syncBatch, getPendingSyncCount } from '@/lib/slips/syncEngine';
-import type { FarmerRosterEntry, QuarterTally, SlipBatch, SlipEntry } from '@/lib/slips/types';
+import type { FarmerRosterEntry, SlipBatch, SlipEntry } from '@/lib/slips/types';
 
 function todayStr(): string {
   return new Date().toISOString().slice(0, 10);
@@ -47,10 +46,6 @@ export default function SlipIngestPage() {
   const [roster, setRoster] = useState<FarmerRosterEntry[]>([]);
   const [rosterSyncedAt, setRosterSyncedAt] = useState<number | null>(null);
   const [rosterSyncing, setRosterSyncing] = useState(false);
-
-  const [ocrPackReady, setOcrPackReady] = useState(false);
-  const [ocrDownloading, setOcrDownloading] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState<number | null>(null);
 
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [syncingNow, setSyncingNow] = useState(false);
@@ -88,16 +83,11 @@ export default function SlipIngestPage() {
     setPendingSyncCount(await getPendingSyncCount());
   }, []);
 
-  const refreshOcrPackReady = useCallback(async () => {
-    setOcrPackReady(await isOcrPackReady());
-  }, []);
-
   // Initial load + persistent storage request + sync engine wiring.
   useEffect(() => {
     refreshRoster();
     refreshBatches();
     refreshPendingSyncCount();
-    refreshOcrPackReady();
 
     if (navigator.storage?.persist) {
       navigator.storage.persist().then((granted) => setPersistentStorageDenied(!granted));
@@ -112,7 +102,7 @@ export default function SlipIngestPage() {
     };
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
-  }, [refreshRoster, refreshBatches, refreshPendingSyncCount, refreshOcrPackReady]);
+  }, [refreshRoster, refreshBatches, refreshPendingSyncCount]);
 
   // Load entries + row image object URLs whenever the selected batch changes.
   useEffect(() => {
@@ -155,31 +145,6 @@ export default function SlipIngestPage() {
     }
   }
 
-  async function handleDownloadOcrPack() {
-    setOcrDownloading(true);
-    setOcrProgress(0);
-    try {
-      let totalLoaded = 0;
-      let totalExpected = 1;
-      await downloadOcrPack(({ loaded, total }) => {
-        totalLoaded = loaded;
-        if (total > 0) totalExpected = total;
-        setOcrProgress(Math.min(1, totalLoaded / totalExpected));
-      });
-      await refreshOcrPackReady();
-      toast('success', 'OCR pack downloaded', 'Offline recognition is ready on this device.');
-    } catch (err) {
-      toast(
-        'error',
-        'OCR pack download failed',
-        `${(err as Error).message} — see public/ocr/README.md for setup steps.`,
-      );
-    } finally {
-      setOcrDownloading(false);
-      setOcrProgress(null);
-    }
-  }
-
   async function handleSyncNow() {
     setSyncingNow(true);
     try {
@@ -203,6 +168,10 @@ export default function SlipIngestPage() {
   }
 
   async function handleImageSelected(file: File) {
+    if (!navigator.onLine) {
+      toast('warning', 'You are offline', 'Scanning a slip needs an internet connection.');
+      return;
+    }
     setPendingCaptureFile(file);
   }
 
@@ -228,58 +197,14 @@ export default function SlipIngestPage() {
     setSelectedBatchId(batchId);
 
     try {
-      const ocrRows = await recognizeSlipImage(croppedBlob);
-      const newEntries: SlipEntry[] = ocrRows.map((row, index) => {
-        const matches = matchFarmer(row.rawName, roster, { villageId, limit: 1 });
-        const best = matches[0] ?? null;
-        const matchedFarmerId = best && best.score >= 0.6 ? best.farmer.id : null;
-
-        const flags = [...row.parsed.flags];
-        if (row.confidence < 60) flags.push('low_confidence');
-
-        const tallyCount = row.parsed.tallyCount;
-        const safeTallyCount: QuarterTally | null =
-          tallyCount === 0 || tallyCount === 1 || tallyCount === 2 || tallyCount === 3 ? tallyCount : null;
-
-        return {
-          id: uuidv4(),
-          batchId,
-          rowIndex: index,
-          raw_ocr: {
-            rawText: row.rawText,
-            rawName: row.rawName,
-            rawWhole: row.rawWhole,
-            rawTally: row.rawTally,
-            source: 'offline',
-            confidence: row.confidence,
-          },
-          ocr_whole: row.parsed.whole,
-          ocr_tally_raw: row.rawTally,
-          ocr_tally_count: tallyCount,
-          ocr_total: row.parsed.total,
-          ocr_matched_farmer_id: matchedFarmerId,
-          ocr_match_score: best?.score ?? null,
-          verified_farmer_id: matchedFarmerId,
-          verified_whole: row.parsed.whole,
-          verified_tally_count: safeTallyCount,
-          verified_total: row.parsed.total,
-          flags,
-          reviewState: 'pending',
-          was_edited: false,
-          verifiedAt: null,
-          verifiedBy: null,
-          syncStatus: 'pending',
-          syncedCollectionId: null,
-        } satisfies SlipEntry;
-      });
-
+      const newEntries = await scanSlipToEntries(croppedBlob, batchId, roster, villageId);
       await putSlipEntries(newEntries);
       await updateSlipBatch(batchId, { status: newEntries.some((e) => e.flags.length > 0) ? 'needs_review' : 'ocr_done' });
       setEntries(newEntries);
-      toast('success', 'OCR complete', `${newEntries.length} rows extracted — review before submitting.`);
+      toast('success', 'Slip scanned', `${newEntries.length} rows extracted — review before submitting.`);
     } catch (err) {
       await updateSlipBatch(batchId, { status: 'failed', lastError: (err as Error).message });
-      toast('error', 'OCR failed', (err as Error).message);
+      toast('error', 'Scan failed', (err as Error).message);
     } finally {
       await refreshBatches();
       setProcessingCapture(false);
@@ -339,7 +264,7 @@ export default function SlipIngestPage() {
     <div className="space-y-5 max-w-5xl">
       <PageHeader
         title="Slip Ingestion & Verification"
-        description="Capture printed collection slips, OCR them offline, and verify before syncing."
+        description="Photograph collection slips, let the AI read them, and verify before syncing."
         breadcrumbs={[{ label: 'Milk Collection', to: '/milk-collections' }, { label: 'Slip Ingestion' }]}
       />
 
@@ -348,10 +273,6 @@ export default function SlipIngestPage() {
         pendingSyncCount={pendingSyncCount}
         onSyncNow={handleSyncNow}
         syncing={syncingNow}
-        ocrPackReady={ocrPackReady}
-        ocrDownloading={ocrDownloading}
-        ocrDownloadProgress={ocrProgress}
-        onDownloadOcrPack={handleDownloadOcrPack}
         rosterFarmerCount={rosterFarmerCount}
         rosterSyncedAt={rosterSyncedAt}
         rosterSyncing={rosterSyncing}
@@ -363,8 +284,8 @@ export default function SlipIngestPage() {
         <div className="rounded-xl border border-warning-200 bg-warning-50 p-4 flex items-center gap-3">
           <FileWarning className="h-5 w-5 text-warning-600 shrink-0" />
           <p className="text-sm text-warning-800">
-            No farmer roster cached yet. Connect once and tap <strong>Sync roster</strong> above before
-            going out to capture slips offline.
+            No farmer roster cached yet. Tap <strong>Sync roster</strong> above so scanned names can be
+            matched to farmers.
           </p>
         </div>
       )}
@@ -380,10 +301,10 @@ export default function SlipIngestPage() {
         onImageSelected={handleImageSelected}
       />
 
-      {!ocrPackReady && (
-        <p className="text-xs text-neutral-500 px-1">
-          The offline OCR pack isn't downloaded yet — recognition will fail until you download it
-          (while online) or add the assets per <code>public/ocr/README.md</code>.
+      {!isOnline && (
+        <p className="text-xs text-warning-700 px-1">
+          You're offline. Scanning needs an internet connection; reviewed batches still save here and sync
+          once you reconnect.
         </p>
       )}
 
@@ -434,7 +355,7 @@ export default function SlipIngestPage() {
           {processingCapture && (
             <div className="flex items-center gap-3 rounded-xl border border-neutral-200 bg-white p-6">
               <Spinner size="sm" />
-              <p className="text-sm text-neutral-600">Running OCR on the captured slip…</p>
+              <p className="text-sm text-neutral-600">Reading the slip with AI…</p>
             </div>
           )}
 
@@ -454,7 +375,7 @@ export default function SlipIngestPage() {
           {!processingCapture && selectedBatch && entries.length === 0 && (
             <EmptyState
               title="No rows extracted"
-              description={selectedBatch.lastError ?? 'OCR did not find any rows in this slip.'}
+              description={selectedBatch.lastError ?? 'The AI did not find any rows in this slip.'}
             />
           )}
 

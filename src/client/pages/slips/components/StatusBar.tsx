@@ -1,4 +1,4 @@
-import { Wifi, WifiOff, RefreshCw, Download, CheckCircle2, Users } from 'lucide-react';
+import { Wifi, WifiOff, RefreshCw, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
@@ -8,11 +8,6 @@ interface StatusBarProps {
   pendingSyncCount: number;
   onSyncNow: () => void;
   syncing: boolean;
-
-  ocrPackReady: boolean;
-  ocrDownloading: boolean;
-  ocrDownloadProgress: number | null; // 0-1, or null when not downloading
-  onDownloadOcrPack: () => void;
 
   rosterFarmerCount: number;
   rosterSyncedAt: number | null;
@@ -37,10 +32,6 @@ export function StatusBar({
   pendingSyncCount,
   onSyncNow,
   syncing,
-  ocrPackReady,
-  ocrDownloading,
-  ocrDownloadProgress,
-  onDownloadOcrPack,
   rosterFarmerCount,
   rosterSyncedAt,
   rosterSyncing,
@@ -63,11 +54,6 @@ export function StatusBar({
           {pendingSyncCount} pending sync{pendingSyncCount === 1 ? '' : 's'}
         </Badge>
 
-        <Badge variant={ocrPackReady ? 'success' : 'warning'}>
-          {ocrPackReady ? <CheckCircle2 className="h-3.5 w-3.5" /> : null}
-          OCR pack {ocrPackReady ? 'ready' : 'not downloaded'}
-        </Badge>
-
         <Badge variant="info">
           <Users className="h-3.5 w-3.5" />
           {rosterFarmerCount} farmers cached · {formatSyncedAt(rosterSyncedAt)}
@@ -84,21 +70,6 @@ export function StatusBar({
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Sync roster
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={onDownloadOcrPack}
-            disabled={!isOnline || ocrDownloading || ocrPackReady}
-            loading={ocrDownloading}
-          >
-            <Download className="h-3.5 w-3.5" />
-            {ocrPackReady
-              ? 'OCR pack ready'
-              : ocrDownloading
-                ? `Downloading… ${ocrDownloadProgress !== null ? Math.round(ocrDownloadProgress * 100) : 0}%`
-                : 'Download offline OCR pack'}
           </Button>
           <Button
             type="button"

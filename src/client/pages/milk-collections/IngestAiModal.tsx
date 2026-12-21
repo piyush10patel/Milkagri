@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
-import { Camera, ImagePlus, Send, CheckCheck, AlertTriangle, Check } from 'lucide-react';
+import { Camera, ImagePlus, Send, CheckCheck, WifiOff, Check } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
@@ -12,10 +12,9 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { CropRotateCanvas } from '@/pages/slips/components/CropRotateCanvas';
 import { SlipEntryRow } from '@/pages/slips/components/SlipEntryRow';
 import { putSlipBatch, updateSlipBatch, putSlipEntries, enqueueSync } from '@/lib/slips/offlineDb';
-import { recognizeSlipImage } from '@/lib/slips/ocrService';
-import { matchFarmer } from '@/lib/slips/farmerMatcher';
+import { scanSlipToEntries } from '@/lib/slips/cloudOcr';
 import { syncBatch } from '@/lib/slips/syncEngine';
-import type { FarmerRosterEntry, QuarterTally, SlipBatch, SlipEntry } from '@/lib/slips/types';
+import type { FarmerRosterEntry, SlipBatch, SlipEntry } from '@/lib/slips/types';
 
 type DeliverySession = 'morning' | 'evening';
 
@@ -58,7 +57,6 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   const [batch, setBatch] = useState<SlipBatch | null>(null);
   const [entries, setEntries] = useState<SlipEntry[]>([]);
   const [recording, setRecording] = useState(false);
-  const [ocrPackMissing, setOcrPackMissing] = useState(false);
   const [recordedCount, setRecordedCount] = useState(0);
 
   // Stable reference across renders — without this, every row's
@@ -91,7 +89,6 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
 
   async function handleCropConfirm(croppedBlob: Blob) {
     setStep('processing');
-    setOcrPackMissing(false);
 
     const batchId = uuidv4();
     const newBatch: SlipBatch = {
@@ -109,66 +106,17 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     setBatch(newBatch);
 
     try {
-      const ocrRows = await recognizeSlipImage(croppedBlob);
-      const newEntries: SlipEntry[] = ocrRows.map((row, index) => {
-        const matches = matchFarmer(row.rawName, roster, { villageId, limit: 1 });
-        const best = matches[0] ?? null;
-        const matchedFarmerId = best && best.score >= 0.6 ? best.farmer.id : null;
-
-        const flags = [...row.parsed.flags];
-        if (row.confidence < 60) flags.push('low_confidence' as const);
-
-        const tallyCount = row.parsed.tallyCount;
-        const safeTallyCount: QuarterTally | null =
-          tallyCount === 0 || tallyCount === 1 || tallyCount === 2 || tallyCount === 3 ? tallyCount : null;
-
-        return {
-          id: uuidv4(),
-          batchId,
-          rowIndex: index,
-          raw_ocr: {
-            rawText: row.rawText,
-            rawName: row.rawName,
-            rawWhole: row.rawWhole,
-            rawTally: row.rawTally,
-            source: 'offline',
-            confidence: row.confidence,
-          },
-          ocr_whole: row.parsed.whole,
-          ocr_tally_raw: row.rawTally,
-          ocr_tally_count: tallyCount,
-          ocr_total: row.parsed.total,
-          ocr_matched_farmer_id: matchedFarmerId,
-          ocr_match_score: best?.score ?? null,
-          verified_farmer_id: matchedFarmerId,
-          verified_whole: row.parsed.whole,
-          verified_tally_count: safeTallyCount,
-          verified_total: row.parsed.total,
-          flags,
-          reviewState: 'pending',
-          was_edited: false,
-          verifiedAt: null,
-          verifiedBy: null,
-          syncStatus: 'pending',
-          syncedCollectionId: null,
-        } satisfies SlipEntry;
-      });
-
+      const newEntries = await scanSlipToEntries(croppedBlob, batchId, roster, villageId);
       await putSlipEntries(newEntries);
       await updateSlipBatch(batchId, { status: 'needs_review' });
       setEntries(newEntries);
-      setStep('review');
+      setStep(newEntries.length > 0 ? 'review' : 'capture');
+      if (newEntries.length === 0) {
+        toast('warning', 'No rows found', 'The AI could not find any farmer rows. Try a sharper, closer photo.');
+      }
     } catch (err) {
       await updateSlipBatch(batchId, { status: 'failed', lastError: (err as Error).message });
-      // OCR itself fetches its own worker/core/lang assets directly — this
-      // only fails when those assets genuinely aren't reachable, which in
-      // practice means either a real network error, or the device is
-      // offline and the "Download Offline OCR Pack" step was never run.
-      if (!isOnline) {
-        setOcrPackMissing(true);
-      } else {
-        toast('error', 'OCR failed', (err as Error).message);
-      }
+      toast('error', 'Scan failed', (err as Error).message);
       setStep('capture');
     }
   }
@@ -263,34 +211,26 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
             ]}
           />
 
-          {ocrPackMissing && (
+          {!isOnline && (
             <div className="flex items-start gap-2 rounded-lg border border-warning-200 bg-warning-50 p-3 text-sm text-warning-800">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <WifiOff className="h-4 w-4 shrink-0 mt-0.5" />
               <p>
-                OCR couldn't run while offline because the recognition files aren't cached on this
-                device yet. Next time you're online, open{' '}
-                <a href="/slips/ingest" className="underline font-medium">Slip Ingestion</a> and tap
-                "Download Offline OCR Pack" once — after that, Ingest AI works offline too.
+                Scanning a slip needs an internet connection. You can still type quantities directly into
+                the collection table, or scan once you're back online.
               </p>
             </div>
           )}
 
-          {!isOnline && (
-            <p className="text-xs text-neutral-500">
-              You're offline — capture still works; this batch will be recorded locally and synced automatically once you reconnect.
-            </p>
-          )}
-
           <div className="flex flex-wrap gap-2">
             <label className="inline-flex">
-              <Button type="button" onClick={(e) => (e.currentTarget.nextElementSibling as HTMLInputElement)?.click()}>
+              <Button type="button" disabled={!isOnline} onClick={(e) => (e.currentTarget.nextElementSibling as HTMLInputElement)?.click()}>
                 <Camera className="h-4 w-4" />
                 Capture slip photo
               </Button>
               <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleFileChange} />
             </label>
             <label className="inline-flex">
-              <Button type="button" variant="secondary" onClick={(e) => (e.currentTarget.nextElementSibling as HTMLInputElement)?.click()}>
+              <Button type="button" variant="secondary" disabled={!isOnline} onClick={(e) => (e.currentTarget.nextElementSibling as HTMLInputElement)?.click()}>
                 <ImagePlus className="h-4 w-4" />
                 Upload from gallery
               </Button>
@@ -306,7 +246,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
           <p className="text-xs text-neutral-500">
             Slips reading badly?{' '}
             <Link to="/slips/ocr-preview" className="font-medium text-primary-700 underline">
-              Compare OCR engines in OCR Preview
+              Test a photo in OCR Preview
             </Link>
           </p>
         </div>
@@ -323,7 +263,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       {step === 'processing' && (
         <div className="flex items-center gap-3 py-10 justify-center">
           <Spinner size="sm" />
-          <p className="text-sm text-neutral-600">Running OCR and matching farmers…</p>
+          <p className="text-sm text-neutral-600">Reading the slip with AI and matching farmers…</p>
         </div>
       )}
 

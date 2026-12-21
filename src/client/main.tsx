@@ -31,6 +31,11 @@ function registerPwaUpdateReload() {
 registerPwaUpdateReload();
 startPerfMonitor();
 
+// Offline OCR was removed; free the ~10MB model cache older installs downloaded.
+if ('caches' in window) {
+  caches.delete('ocr-pack-cache').catch(() => {});
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

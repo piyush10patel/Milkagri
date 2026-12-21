@@ -8,7 +8,7 @@
   "scripts": {
     "dev:server": "node --env-file=.env --import tsx src/server/index.ts",
     "dev:client": "vite --config src/client/vite.config.ts",
-    "build:client": "node scripts/setup-ocr-assets.js && vite build --config src/client/vite.config.ts",
+    "build:client": "vite build --config src/client/vite.config.ts",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:client && npm run build:server",
     "start": "node dist/server/index.js",
@@ -19,8 +19,7 @@
     "db:generate": "prisma generate",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
-    "bootstrap:admin": "tsx scripts/bootstrap-admin.ts",
-    "setup:ocr-assets": "node scripts/setup-ocr-assets.js"
+    "bootstrap:admin": "tsx scripts/bootstrap-admin.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.9.0",
@@ -50,7 +49,6 @@
     "react-router-dom": "^7.6.1",
     "recharts": "^3.8.1",
     "tailwind-merge": "^3.6.0",
-    "tesseract.js": "^7.0.0",
     "uuid": "^11.1.0",
     "web-push": "^3.6.7",
     "web-vitals": "^6.2.3",

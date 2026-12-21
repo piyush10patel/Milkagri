@@ -11,7 +11,6 @@ RUN npm ci
 COPY tsconfig.json tsconfig.server.json tsconfig.client.json ./
 COPY postcss.config.js tailwind.config.ts vitest.config.ts ./
 COPY src/ src/
-COPY scripts/ scripts/
 COPY prisma/ prisma/
 
 # Generate Prisma client
