@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth, type User } from '@/hooks/useAuth';
@@ -7,6 +7,7 @@ import { usePageTitle } from '@/hooks/usePageTitle';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { startSyncEngine } from '@/lib/slips/syncEngine';
+import { pruneStaleDrafts } from '@/lib/slips/drafts';
 import { canAccessFeature, type AgentRole } from '@/lib/accessControl';
 import {
   LayoutDashboard,
@@ -167,6 +168,11 @@ export default function Layout() {
     return startSyncEngine(() => {});
   }, []);
 
+  // Drop photos of scans that were abandoned days ago, so the on-device store doesn't keep growing.
+  useEffect(() => {
+    pruneStaleDrafts().catch(() => {});
+  }, []);
+
   if (!user) return null;
 
   const isSuperAdmin = user.role === 'super_admin';
@@ -317,7 +323,11 @@ export default function Layout() {
 
         {/* Page content */}
         <main id="main-content" className="flex-1 overflow-y-auto p-4 lg:p-6">
-          <Outlet />
+          {/* Pages load inside the layout so opening one for the first time
+              never blanks the whole app (menu included) to a loading screen. */}
+          <Suspense fallback={<p className="text-sm text-gray-500">Loading…</p>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

@@ -6,6 +6,7 @@ import { useToast } from '@/components/ui/toast';
 import { IngestAiModal } from './IngestAiModal';
 import { cn } from '@/lib/cn';
 import { FarmerName } from '@/components/FarmerName';
+import { usePersistedState } from '@/lib/persistedState';
 
 type DeliverySession = 'morning' | 'evening';
 
@@ -39,6 +40,12 @@ function todayStr(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+// How long this page's choices (date, village, shift, an open scan) are
+// kept for when the phone closes the app in the background.
+const RESTORE_WITHIN_MS = 3 * 60 * 60 * 1000;
+const isDateString = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const isSession = (v: unknown) => v === 'morning' || v === 'evening';
+
 function defaultSession(): DeliverySession {
   return new Date().getHours() < 14 ? 'morning' : 'evening';
 }
@@ -54,7 +61,7 @@ function defaultSession(): DeliverySession {
  */
 export default function AgentVillageCollectionPage() {
   const { toast } = useToast();
-  const [date, setDate] = useState(todayStr);
+  const [date, setDate] = usePersistedState('agent-collection:date', todayStr, RESTORE_WITHIN_MS, (v) => isDateString(v) && (v as string) <= todayStr());
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['milk-collections', date],
@@ -62,10 +69,11 @@ export default function AgentVillageCollectionPage() {
   });
 
   const villages = useMemo(() => (data?.villages ?? []).filter((v) => v.isActive), [data]);
-  const [selectedVillageId, setSelectedVillageId] = useState('');
-  const [session, setSession] = useState<DeliverySession>(defaultSession());
+  const [selectedVillageId, setSelectedVillageId] = usePersistedState('agent-collection:village', '', RESTORE_WITHIN_MS, (v) => typeof v === 'string');
+  const [session, setSession] = usePersistedState<DeliverySession>('agent-collection:session', defaultSession, RESTORE_WITHIN_MS, isSession);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [ingestOpen, setIngestOpen] = useState(false);
+  // Kept so a slip being reviewed reopens if the phone closed the app (e.g. while the camera was open).
+  const [ingestOpen, setIngestOpen] = usePersistedState('agent-collection:ingest-open', false, RESTORE_WITHIN_MS, (v) => typeof v === 'boolean');
 
   // Local, editable mirror of each farmer's quantities. Seeded from the
   // server response once, then only ever patched for the single row being

@@ -1,62 +1,65 @@
 import React, { Suspense } from 'react';
 import { useEffect } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { lazyPage } from '@/lib/appUpdate';
+import { rememberRoute } from '@/lib/persistedState';
+import { UpdateReadyBanner } from '@/components/UpdateReadyBanner';
 import { AuthContext, useAuthProvider, useAuth } from '@/hooks/useAuth';
 import { hasAgentRole, type AgentRole } from '@/lib/accessControl';
 import Layout from '@/components/Layout';
 import { ToastProvider } from '@/components/ui/toast';
-const LoginPage = React.lazy(() => import('@/pages/LoginPage'));
-const RegisterPage = React.lazy(() => import('@/pages/RegisterPage'));
-const DashboardPage = React.lazy(() => import('@/pages/DashboardPage'));
-const CustomerListPage = React.lazy(() => import('@/pages/customers/CustomerListPage'));
-const CustomerFormPage = React.lazy(() => import('@/pages/customers/CustomerFormPage'));
-const CustomerDetailPage = React.lazy(() => import('@/pages/customers/CustomerDetailPage'));
-const ProductListPage = React.lazy(() => import('@/pages/products/ProductListPage'));
-const ProductFormPage = React.lazy(() => import('@/pages/products/ProductFormPage'));
-const PricingPage = React.lazy(() => import('@/pages/products/PricingPage'));
-const SubscriptionListPage = React.lazy(() => import('@/pages/subscriptions/SubscriptionListPage'));
-const SubscriptionFormPage = React.lazy(() => import('@/pages/subscriptions/SubscriptionFormPage'));
-const DailyOperationsPage = React.lazy(() => import('@/pages/orders/DailyOperationsPage'));
-const OrderMilkSummaryPage = React.lazy(() => import('@/pages/orders/OrderMilkSummaryPage'));
-const MilkCollectionPage = React.lazy(() => import('@/pages/milk-collections/MilkCollectionPage'));
-const VillageCollectionDetailPage = React.lazy(() => import('@/pages/milk-collections/VillageCollectionDetailPage'));
-const VillageCollectionsOverviewPage = React.lazy(() => import('@/pages/milk-collections/VillageCollectionsOverviewPage'));
-const AgentVillageCollectionPage = React.lazy(() => import('@/pages/milk-collections/AgentVillageCollectionPage'));
-const CollectionRoutesPage = React.lazy(() => import('@/pages/milk-collections/CollectionRoutesPage'));
-const FarmerMilkReportPage = React.lazy(() => import('@/pages/milk-collections/FarmerMilkReportPage'));
-const TotalCollectionsPage = React.lazy(() => import('@/pages/milk-collections/TotalCollectionsPage'));
-const BillingCollectionReviewPage = React.lazy(() => import('@/pages/milk-collections/BillingCollectionReviewPage'));
-const DeliveryManifestPage = React.lazy(() => import('@/pages/delivery/DeliveryManifestPage'));
-const RouteListPage = React.lazy(() => import('@/pages/routes/RouteListPage'));
-const RouteFormPage = React.lazy(() => import('@/pages/routes/RouteFormPage'));
-const RouteMapPage = React.lazy(() => import('@/pages/routes/RouteMapPage'));
-const LiveVehicleTrackingPage = React.lazy(() => import('@/pages/tracking/LiveVehicleTrackingPage'));
-const InvoiceListPage = React.lazy(() => import('@/pages/billing/InvoiceListPage'));
-const InvoiceDetailPage = React.lazy(() => import('@/pages/billing/InvoiceDetailPage'));
-const OutstandingPage = React.lazy(() => import('@/pages/payments/OutstandingPage'));
-const PaymentFormPage = React.lazy(() => import('@/pages/payments/PaymentFormPage'));
-const PaymentHistoryPage = React.lazy(() => import('@/pages/payments/PaymentHistoryPage'));
-const CustomerLedgerPage = React.lazy(() => import('@/pages/ledger/CustomerLedgerPage'));
-const ReportsDashboardPage = React.lazy(() => import('@/pages/reports/ReportsDashboardPage'));
-const DailyDeliveryReportPage = React.lazy(() => import('@/pages/reports/DailyDeliveryReportPage'));
-const RouteDeliveryReportPage = React.lazy(() => import('@/pages/reports/RouteDeliveryReportPage'));
-const OutstandingReportPage = React.lazy(() => import('@/pages/reports/OutstandingReportPage'));
-const RevenueReportPage = React.lazy(() => import('@/pages/reports/RevenueReportPage'));
-const ProductSalesReportPage = React.lazy(() => import('@/pages/reports/ProductSalesReportPage'));
-const MissedDeliveriesReportPage = React.lazy(() => import('@/pages/reports/MissedDeliveriesReportPage'));
-const SubscriptionChangesReportPage = React.lazy(() => import('@/pages/reports/SubscriptionChangesReportPage'));
-const InventoryPage = React.lazy(() => import('@/pages/inventory/InventoryPage'));
-const UserListPage = React.lazy(() => import('@/pages/users/UserListPage'));
-const UserFormPage = React.lazy(() => import('@/pages/users/UserFormPage'));
-const NotificationsPage = React.lazy(() => import('@/pages/notifications/NotificationsPage'));
-const AuditLogPage = React.lazy(() => import('@/pages/audit/AuditLogPage'));
-const SettingsPage = React.lazy(() => import('@/pages/settings/SettingsPage'));
-const AdminCollectionOverviewPage = React.lazy(() => import('@/pages/collections/AdminCollectionOverviewPage'));
-const AgentRemittancePage = React.lazy(() => import('@/pages/collections/AgentRemittancePage'));
-const AgentBalancesPage = React.lazy(() => import('@/pages/collections/AgentBalancesPage'));
-const AgentCollectionDashboardPage = React.lazy(() => import('@/pages/collections/AgentCollectionDashboardPage'));
-const PermissionMatrixPage = React.lazy(() => import('@/pages/settings/PermissionMatrixPage'));
-const AgentsManagementPage = React.lazy(() => import('@/pages/collections/AgentsManagementPage'));
+const LoginPage = lazyPage(() => import('@/pages/LoginPage'));
+const RegisterPage = lazyPage(() => import('@/pages/RegisterPage'));
+const DashboardPage = lazyPage(() => import('@/pages/DashboardPage'));
+const CustomerListPage = lazyPage(() => import('@/pages/customers/CustomerListPage'));
+const CustomerFormPage = lazyPage(() => import('@/pages/customers/CustomerFormPage'));
+const CustomerDetailPage = lazyPage(() => import('@/pages/customers/CustomerDetailPage'));
+const ProductListPage = lazyPage(() => import('@/pages/products/ProductListPage'));
+const ProductFormPage = lazyPage(() => import('@/pages/products/ProductFormPage'));
+const PricingPage = lazyPage(() => import('@/pages/products/PricingPage'));
+const SubscriptionListPage = lazyPage(() => import('@/pages/subscriptions/SubscriptionListPage'));
+const SubscriptionFormPage = lazyPage(() => import('@/pages/subscriptions/SubscriptionFormPage'));
+const DailyOperationsPage = lazyPage(() => import('@/pages/orders/DailyOperationsPage'));
+const OrderMilkSummaryPage = lazyPage(() => import('@/pages/orders/OrderMilkSummaryPage'));
+const MilkCollectionPage = lazyPage(() => import('@/pages/milk-collections/MilkCollectionPage'));
+const VillageCollectionDetailPage = lazyPage(() => import('@/pages/milk-collections/VillageCollectionDetailPage'));
+const VillageCollectionsOverviewPage = lazyPage(() => import('@/pages/milk-collections/VillageCollectionsOverviewPage'));
+const AgentVillageCollectionPage = lazyPage(() => import('@/pages/milk-collections/AgentVillageCollectionPage'));
+const CollectionRoutesPage = lazyPage(() => import('@/pages/milk-collections/CollectionRoutesPage'));
+const FarmerMilkReportPage = lazyPage(() => import('@/pages/milk-collections/FarmerMilkReportPage'));
+const TotalCollectionsPage = lazyPage(() => import('@/pages/milk-collections/TotalCollectionsPage'));
+const BillingCollectionReviewPage = lazyPage(() => import('@/pages/milk-collections/BillingCollectionReviewPage'));
+const DeliveryManifestPage = lazyPage(() => import('@/pages/delivery/DeliveryManifestPage'));
+const RouteListPage = lazyPage(() => import('@/pages/routes/RouteListPage'));
+const RouteFormPage = lazyPage(() => import('@/pages/routes/RouteFormPage'));
+const RouteMapPage = lazyPage(() => import('@/pages/routes/RouteMapPage'));
+const LiveVehicleTrackingPage = lazyPage(() => import('@/pages/tracking/LiveVehicleTrackingPage'));
+const InvoiceListPage = lazyPage(() => import('@/pages/billing/InvoiceListPage'));
+const InvoiceDetailPage = lazyPage(() => import('@/pages/billing/InvoiceDetailPage'));
+const OutstandingPage = lazyPage(() => import('@/pages/payments/OutstandingPage'));
+const PaymentFormPage = lazyPage(() => import('@/pages/payments/PaymentFormPage'));
+const PaymentHistoryPage = lazyPage(() => import('@/pages/payments/PaymentHistoryPage'));
+const CustomerLedgerPage = lazyPage(() => import('@/pages/ledger/CustomerLedgerPage'));
+const ReportsDashboardPage = lazyPage(() => import('@/pages/reports/ReportsDashboardPage'));
+const DailyDeliveryReportPage = lazyPage(() => import('@/pages/reports/DailyDeliveryReportPage'));
+const RouteDeliveryReportPage = lazyPage(() => import('@/pages/reports/RouteDeliveryReportPage'));
+const OutstandingReportPage = lazyPage(() => import('@/pages/reports/OutstandingReportPage'));
+const RevenueReportPage = lazyPage(() => import('@/pages/reports/RevenueReportPage'));
+const ProductSalesReportPage = lazyPage(() => import('@/pages/reports/ProductSalesReportPage'));
+const MissedDeliveriesReportPage = lazyPage(() => import('@/pages/reports/MissedDeliveriesReportPage'));
+const SubscriptionChangesReportPage = lazyPage(() => import('@/pages/reports/SubscriptionChangesReportPage'));
+const InventoryPage = lazyPage(() => import('@/pages/inventory/InventoryPage'));
+const UserListPage = lazyPage(() => import('@/pages/users/UserListPage'));
+const UserFormPage = lazyPage(() => import('@/pages/users/UserFormPage'));
+const NotificationsPage = lazyPage(() => import('@/pages/notifications/NotificationsPage'));
+const AuditLogPage = lazyPage(() => import('@/pages/audit/AuditLogPage'));
+const SettingsPage = lazyPage(() => import('@/pages/settings/SettingsPage'));
+const AdminCollectionOverviewPage = lazyPage(() => import('@/pages/collections/AdminCollectionOverviewPage'));
+const AgentRemittancePage = lazyPage(() => import('@/pages/collections/AgentRemittancePage'));
+const AgentBalancesPage = lazyPage(() => import('@/pages/collections/AgentBalancesPage'));
+const AgentCollectionDashboardPage = lazyPage(() => import('@/pages/collections/AgentCollectionDashboardPage'));
+const PermissionMatrixPage = lazyPage(() => import('@/pages/settings/PermissionMatrixPage'));
+const AgentsManagementPage = lazyPage(() => import('@/pages/collections/AgentsManagementPage'));
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
   const { user, loading } = useAuth();
@@ -123,9 +126,17 @@ export default function App() {
     localStorage.setItem('app-build', __BUILD_TIME__);
   }, []);
 
+  // Remembered so the installed app can reopen here if the phone closes it
+  // in the background (see resumeLastRoute in main.tsx).
+  const location = useLocation();
+  useEffect(() => {
+    rememberRoute(location.pathname + location.search);
+  }, [location.pathname, location.search]);
+
   return (
     <AuthContext.Provider value={auth}>
       <ToastProvider>
+      <UpdateReadyBanner />
       <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-gray-500">Loading...</div>}><Routes>
         <Route path="/login" element={<RedirectIfAuth><LoginPage /></RedirectIfAuth>} />
         <Route path="/register" element={<RedirectIfAuth><RegisterPage /></RedirectIfAuth>} />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { Camera, ImagePlus, Send, CheckCheck, WifiOff, Check, AlertTriangle } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
@@ -10,10 +10,19 @@ import { useToast } from '@/components/ui/toast';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { CropRotateCanvas } from '@/pages/slips/components/CropRotateCanvas';
 import { SlipEntryRow } from '@/pages/slips/components/SlipEntryRow';
-import { putSlipBatch, updateSlipBatch, putSlipEntries, enqueueSync, listEntriesForBatch } from '@/lib/slips/offlineDb';
+import {
+  putSlipBatch,
+  updateSlipBatch,
+  putSlipEntries,
+  enqueueSync,
+  listEntriesForBatch,
+  listSlipBatchesByStatus,
+  deleteSlipBatch,
+} from '@/lib/slips/offlineDb';
 import { scanSlipToEntries } from '@/lib/slips/cloudOcr';
 import { prepareSlipImage } from '@/lib/slips/slipImage';
 import { syncBatch, listUnsavedBatches } from '@/lib/slips/syncEngine';
+import { pickResumableBatch } from '@/lib/slips/drafts';
 import type { FarmerRosterEntry, SlipBatch, SlipEntry, SlipNumerals } from '@/lib/slips/types';
 
 type DeliverySession = 'morning' | 'evening';
@@ -75,7 +84,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     }
   }
   const [step, setStep] = useState<Step>('capture');
-  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [pendingFile, setPendingFile] = useState<Blob | null>(null);
   const [batch, setBatch] = useState<SlipBatch | null>(null);
   const [entries, setEntries] = useState<SlipEntry[]>([]);
   const [recording, setRecording] = useState(false);
@@ -84,6 +93,82 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   // review list while the remaining failed rows are fixed and retried.
   const [savedInBatch, setSavedInBatch] = useState(0);
   const [scanImageUrl, setScanImageUrl] = useState<string | null>(null);
+
+  // The slip kept on the device while it is unfinished: the photo being
+  // cropped ('capturing') or the rows being reviewed ('needs_review').
+  // Cleared once recorded; deleted if the user cancels or closes.
+  const draftIdRef = useRef<string | null>(null);
+  const stepRef = useRef(step);
+  stepRef.current = step;
+
+  // Pick up an unfinished slip for this village and day.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [reviewing, capturing] = await Promise.all([
+        listSlipBatchesByStatus('needs_review'),
+        listSlipBatchesByStatus('capturing'),
+      ]);
+      const draft = pickResumableBatch([...reviewing, ...capturing], villageId, date);
+      if (cancelled || !draft || stepRef.current !== 'capture') return;
+
+      if (draft.status === 'capturing') {
+        draftIdRef.current = draft.id;
+        setSession(draft.deliverySession);
+        setPendingFile(draft.imageBlob ?? null);
+        setStep('crop');
+        return;
+      }
+      const saved = await listEntriesForBatch(draft.id);
+      if (cancelled || saved.length === 0 || stepRef.current !== 'capture') return;
+      draftIdRef.current = draft.id;
+      setSession(draft.deliverySession);
+      setBatch(draft);
+      setEntries(saved.sort((a, b) => a.rowIndex - b.rowIndex));
+      setSavedInBatch(0);
+      setStep('review');
+    })().catch(() => {
+      // IndexedDB unavailable: start fresh.
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [villageId, date]);
+
+  // Save review edits as they happen, so approvals and fixes survive the app
+  // being closed in the background. Paused while recording, when the sync
+  // itself writes each row's saved/failed state.
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  useEffect(() => {
+    if (step !== 'review' || !batch || recording || entries.length === 0) return;
+    const timer = window.setTimeout(() => {
+      putSlipEntries(entries).then(() => updateSlipBatch(batch.id, {})).catch(() => {});
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [entries, step, batch, recording]);
+
+  useEffect(() => {
+    if (step !== 'review' || !batch || recording) return;
+    const flush = () => {
+      if (document.visibilityState === 'hidden' && entriesRef.current.length > 0) {
+        putSlipEntries(entriesRef.current).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', flush);
+    return () => document.removeEventListener('visibilitychange', flush);
+  }, [step, batch, recording]);
+
+  function discardDraft() {
+    const id = draftIdRef.current;
+    draftIdRef.current = null;
+    if (id) deleteSlipBatch(id).catch(() => {});
+  }
+
+  function handleClose() {
+    discardDraft();
+    onClose();
+  }
 
   // Slips recorded earlier in this village whose rows didn't all save.
   const [unsaved, setUnsaved] = useState<Awaited<ReturnType<typeof listUnsavedBatches>>>([]);
@@ -97,6 +182,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   }, [villageId, step]);
 
   function reviewUnsaved(item: (typeof unsaved)[number]) {
+    draftIdRef.current = null;
     setSession(item.batch.deliverySession);
     setBatch(item.batch);
     setEntries(item.entries);
@@ -141,6 +227,20 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     if (!file) return;
     setPendingFile(file);
     setStep('crop');
+
+    const id = uuidv4();
+    draftIdRef.current = id;
+    putSlipBatch({
+      id,
+      villageId,
+      villageName,
+      collectionDate: date,
+      deliverySession: session,
+      imageBlob: file,
+      status: 'capturing',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }).catch(() => {});
   }
 
   async function handleCropConfirm(croppedBlob: Blob) {
@@ -157,7 +257,9 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     }
     setStripCount(prepared.strips.length);
 
-    const batchId = uuidv4();
+    // Reuses the kept photo's record, which this scan replaces.
+    const batchId = draftIdRef.current ?? uuidv4();
+    draftIdRef.current = batchId;
     const newBatch: SlipBatch = {
       id: batchId,
       villageId,
@@ -184,6 +286,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       }
     } catch (err) {
       await updateSlipBatch(batchId, { status: 'failed', lastError: (err as Error).message });
+      draftIdRef.current = null;
       toast('error', 'Scan failed', (err as Error).message);
       setStep('capture');
     }
@@ -231,6 +334,8 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       await putSlipEntries(entries);
       await updateSlipBatch(batch.id, { status: 'verified' });
       await enqueueSync(batch.id);
+      // Recorded: from here the sync queue owns it, not the unfinished-slip draft.
+      draftIdRef.current = null;
 
       const approvedCount = entries.filter((e) => e.reviewState === 'approved').length;
 
@@ -284,7 +389,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   const failedCount = openEntries.filter((e) => e.syncStatus === 'failed').length;
 
   return (
-    <Modal open onClose={onClose} title={`Ingest AI — ${villageName}`} description={date} size="xl">
+    <Modal open onClose={handleClose} title={`Ingest AI — ${villageName}`} description={date} size="xl">
       {step === 'capture' && (
         <div className="space-y-4">
           {recordedCount > 0 && (
@@ -358,7 +463,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
               <input type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
             </label>
             {recordedCount > 0 && (
-              <Button type="button" variant="secondary" onClick={onClose}>
+              <Button type="button" variant="secondary" onClick={handleClose}>
                 Done
               </Button>
             )}
@@ -370,7 +475,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
         <CropRotateCanvas
           imageBlob={pendingFile}
           onConfirm={handleCropConfirm}
-          onCancel={() => { setPendingFile(null); setStep('capture'); }}
+          onCancel={() => { discardDraft(); setPendingFile(null); setStep('capture'); }}
         />
       )}
 
@@ -455,7 +560,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
                 {notRecordedCount} row{notRecordedCount === 1 ? '' : 's'} not approved won't be recorded.
               </p>
             )}
-            <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="secondary" onClick={handleClose}>Cancel</Button>
             <Button type="button" onClick={handleRecord} disabled={!canRecord || recording} loading={recording}>
               <Send className="h-4 w-4" />
               {savedInBatch > 0 ? `Retry (${approvedCount})` : `Record (${approvedCount} of ${entries.length})`}
