@@ -20,6 +20,7 @@ type DeliverySession = 'morning' | 'evening';
 interface VillageFarmer {
   id: string;
   name: string;
+  nameHi?: string | null;
   isActive: boolean;
 }
 
@@ -80,6 +81,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
         .map((f) => ({
           id: f.id,
           name_hi: f.name,
+          hindiName: f.nameHi ?? null,
           village: villageName,
           villageId,
           aliases: [],

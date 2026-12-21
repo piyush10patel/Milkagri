@@ -841,6 +841,7 @@ export async function createFarmer(input: CreateFarmerInput) {
     data: {
       villageId: input.villageId,
       name,
+      nameHi: input.nameHi ?? null,
     },
   });
 }
@@ -849,7 +850,7 @@ export async function updateFarmer(id: string, input: UpdateFarmerInput) {
   const existing = await prisma.farmer.findUnique({ where: { id } });
   if (!existing) throw new NotFoundError('Farmer not found');
 
-  const data: { name?: string; isActive?: boolean } = {};
+  const data: { name?: string; nameHi?: string | null; isActive?: boolean } = {};
 
   if (input.name !== undefined) {
     const name = input.name.trim();
@@ -863,6 +864,10 @@ export async function updateFarmer(id: string, input: UpdateFarmerInput) {
 
     if (duplicate) throw new ConflictError('Farmer already exists for this village');
     data.name = name;
+  }
+
+  if (input.nameHi !== undefined) {
+    data.nameHi = input.nameHi;
   }
 
   if (input.isActive !== undefined) {
@@ -896,6 +901,14 @@ export async function deleteFarmer(id: string) {
   return { id, mode: 'deleted' as const };
 }
 
+/** A slip's written name is usable as a Hindi name only if it is purely Devanagari. */
+export function hindiNameFromSlip(slipName: string | undefined): string | null {
+  const name = slipName?.replace(/\s+/g, ' ').trim() ?? '';
+  if (!name || !/[\u0900-\u097F]/.test(name)) return null;
+  if (!/^[\u0900-\u097F\u200C\u200D .]+$/.test(name)) return null;
+  return name;
+}
+
 export async function saveMilkCollection(input: SaveMilkCollectionInput, userId: string) {
   await assertAgentCanRecordVillageCollection(userId, input.villageId, input.deliverySession);
 
@@ -910,6 +923,12 @@ export async function saveMilkCollection(input: SaveMilkCollectionInput, userId:
   if (!farmer.isActive) throw new ValidationError('Cannot record collection for an inactive farmer');
 
   const collectionDate = new Date(input.collectionDate);
+
+  const learnedHindiName = !farmer.nameHi ? hindiNameFromSlip(input.slipName) : null;
+  if (learnedHindiName) {
+    // Only fills an empty name, so an admin's own spelling is never overwritten.
+    await prisma.farmer.updateMany({ where: { id: farmer.id, nameHi: null }, data: { nameHi: learnedHindiName } });
+  }
 
   return prisma.milkCollection.upsert({
     where: {
@@ -1364,6 +1383,7 @@ export async function getMilkCollectionSummary(date: string, agentUserId?: strin
     village.farmers.map((farmer: any) => ({
       farmerId: farmer.id,
       farmerName: farmer.name,
+      farmerNameHi: farmer.nameHi ?? null,
       villageId: village.id,
       villageName: village.name,
       isActive: farmer.isActive,
@@ -1482,6 +1502,7 @@ export async function getMilkCollectionSummary(date: string, agentUserId?: strin
       villageName: entry.village.name,
       farmerId: entry.farmerId,
       farmerName: entry.farmer.name,
+      farmerNameHi: entry.farmer.nameHi ?? null,
       deliverySession: entry.deliverySession,
       quantity: Number(entry.quantity),
       notes: entry.notes,
@@ -1514,7 +1535,7 @@ export async function getFarmerMilkReport(query: { startDate: string; endDate: s
   const [farmers, villages] = await Promise.all([
     prisma.farmer.findMany({
       where: { id: { in: farmerIds } },
-      select: { id: true, name: true },
+      select: { id: true, name: true, nameHi: true },
     }),
     prisma.village.findMany({
       where: { id: { in: villageIds } },
@@ -1523,6 +1544,7 @@ export async function getFarmerMilkReport(query: { startDate: string; endDate: s
   ]);
 
   const farmerMap = new Map(farmers.map((f) => [f.id, f.name]));
+  const farmerHindiMap = new Map(farmers.map((f) => [f.id, f.nameHi]));
   const villageMap = new Map(villages.map((v) => [v.id, v.name]));
 
   const farmerTotals = new Map<string, { farmerId: string; farmerName: string; villageId: string; villageName: string; morning: number; evening: number; total: number; dayCount: Set<string> }>();
@@ -1553,6 +1575,7 @@ export async function getFarmerMilkReport(query: { startDate: string; endDate: s
       .map((entry) => ({
         farmerId: entry.farmerId,
         farmerName: entry.farmerName,
+        farmerNameHi: farmerHindiMap.get(entry.farmerId) ?? null,
         villageId: entry.villageId,
         villageName: entry.villageName,
         totalMorningQuantity: Number(entry.morning.toFixed(3)),

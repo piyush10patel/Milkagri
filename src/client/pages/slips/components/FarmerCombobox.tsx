@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, UserX, Check } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { matchFarmer } from '@/lib/slips/farmerMatcher';
+import { farmerLabel } from '@/components/FarmerName';
 import type { FarmerRosterEntry } from '@/lib/slips/types';
 
 interface FarmerComboboxProps {
@@ -63,8 +64,8 @@ export function FarmerCombobox({
         <input
           type="text"
           disabled={disabled}
-          value={open ? query : selectedFarmer?.name_hi ?? query}
-          placeholder={rawOcrName ? `OCR: ${rawOcrName}` : 'Search farmer…'}
+          value={open ? query : selectedFarmer ? farmerLabel(selectedFarmer.name_hi, selectedFarmer.hindiName) : query}
+          placeholder={rawOcrName ? `Slip says: ${rawOcrName}` : 'Search farmer (English or Hindi)…'}
           onFocus={() => { setOpen(true); setQuery(''); }}
           onChange={(e) => setQuery(e.target.value)}
           className={cn(
@@ -97,7 +98,7 @@ export function FarmerCombobox({
               className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-neutral-50"
             >
               <span className="min-w-0">
-                <span className="block font-medium text-neutral-900 truncate">{farmer.name_hi}</span>
+                <span className="block font-medium text-neutral-900 truncate">{farmerLabel(farmer.name_hi, farmer.hindiName)}</span>
                 <span className="block text-xs text-neutral-400">{farmer.village}</span>
               </span>
               {farmer.id === selectedFarmerId && <Check className="h-4 w-4 text-primary-500 shrink-0" />}

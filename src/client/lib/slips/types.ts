@@ -6,8 +6,11 @@ export type QuarterTally = 0 | 1 | 2 | 3;
 
 export interface FarmerRosterEntry {
   id: string;
+  /** The farmer's primary name as saved (despite the field name, often English). */
   name_hi: string;
   name_en?: string;
+  /** The farmer's name in Hindi script, when known. */
+  hindiName?: string | null;
   village: string;
   villageId: string;
   aliases: string[];
@@ -115,7 +118,10 @@ export interface SyncQueueItem {
 
 /** Mirrors src/server/modules/slips/slips.types.ts. */
 export interface CloudSlipRow {
+  /** The name exactly as written on the slip. */
   name: string;
+  /** The AI's pick from the village farmer list, copied from the list; "" if none. */
+  match: string;
   whole: string;
   tally: string;
 }

@@ -43,34 +43,39 @@ describe('failureMessage', () => {
 });
 
 describe('normalizeModelRows', () => {
+  it('keeps the model\'s pick from the farmer list separately from the written name', () => {
+    const rows = normalizeModelRows(JSON.stringify({ rows: [{ name: 'रामलाल', match: 'Ramlal', whole: '५', tally: '|' }] }));
+    expect(rows).toEqual([{ name: 'रामलाल', match: 'Ramlal', whole: '५', tally: '|' }]);
+  });
+
   it('ignores inline <think> reasoning before the JSON', () => {
     const rows = normalizeModelRows('<think>row {1} looks like...</think>\n{"rows":[{"name":"Ram","whole":"१","tally":""}]}');
-    expect(rows).toEqual([{ name: 'Ram', whole: '१', tally: '' }]);
+    expect(rows).toEqual([{ name: 'Ram', match: '', whole: '१', tally: '' }]);
   });
 
   it('keeps well-formed rows as raw strings', () => {
     const rows = normalizeModelRows(JSON.stringify({ rows: [{ name: 'रामलाल', whole: '१२', tally: '||' }] }));
-    expect(rows).toEqual([{ name: 'रामलाल', whole: '१२', tally: '||' }]);
+    expect(rows).toEqual([{ name: 'रामलाल', match: '', whole: '१२', tally: '||' }]);
   });
 
   it('keeps English names untouched', () => {
     const rows = normalizeModelRows('{"rows":[{"name":"Ramesh Kumar","whole":"7","tally":""}]}');
-    expect(rows).toEqual([{ name: 'Ramesh Kumar', whole: '7', tally: '' }]);
+    expect(rows).toEqual([{ name: 'Ramesh Kumar', match: '', whole: '7', tally: '' }]);
   });
 
   it('converts numeric whole and a numeric tally count into strings', () => {
     const rows = normalizeModelRows('{"rows":[{"name":"A","whole":5,"tally":3}]}');
-    expect(rows).toEqual([{ name: 'A', whole: '5', tally: '|||' }]);
+    expect(rows).toEqual([{ name: 'A', match: '', whole: '5', tally: '|||' }]);
   });
 
   it('extracts JSON wrapped in prose or code fences', () => {
     const rows = normalizeModelRows('Here you go:\n```json\n{"rows":[{"name":"B","whole":"2","tally":"|"}]}\n```');
-    expect(rows).toEqual([{ name: 'B', whole: '2', tally: '|' }]);
+    expect(rows).toEqual([{ name: 'B', match: '', whole: '2', tally: '|' }]);
   });
 
   it('drops malformed and fully empty rows', () => {
     const rows = normalizeModelRows('{"rows":[null,"x",{"name":"","whole":"","tally":""},{"name":"C"}]}');
-    expect(rows).toEqual([{ name: 'C', whole: '', tally: '' }]);
+    expect(rows).toEqual([{ name: 'C', match: '', whole: '', tally: '' }]);
   });
 
   it('returns no rows when the rows key is missing', () => {
@@ -102,7 +107,14 @@ describe('buildPrompt', () => {
   it('lists farmer names as hints when given', () => {
     const prompt = buildPrompt(['रामलाल', 'Ramesh Kumar']);
     expect(prompt).toContain('- रामलाल\n- Ramesh Kumar');
-    expect(prompt.trim().endsWith('{"rows":[{"name":"...","whole":"...","tally":"..."}]}')).toBe(true);
+    expect(prompt.trim().endsWith('{"rows":[{"name":"...","match":"...","whole":"...","tally":"..."}]}')).toBe(true);
+  });
+
+  it('asks for the name as written plus a separate pick from the list', () => {
+    const prompt = buildPrompt(['Ramlal']);
+    expect(prompt).toContain('"name": the farmer\'s name exactly as written');
+    expect(prompt).toContain('"रामलाल" on the slip is "Ramlal" in the list');
+    expect(buildPrompt([])).toContain('"match": always ""');
   });
 
   it('tells the model the slips use Hindi numerals and that १ is not 9', () => {

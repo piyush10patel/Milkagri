@@ -4,7 +4,10 @@
  * deterministic numeralParser over these strings as it does for offline OCR.
  */
 export interface CloudSlipRow {
+  /** The name exactly as written on the slip, in its original script. */
   name: string;
+  /** The model's pick from the farmer list it was given, copied verbatim; "" if none. */
+  match: string;
   whole: string;
   /** One "|" per quarter-litre tally stroke. */
   tally: string;

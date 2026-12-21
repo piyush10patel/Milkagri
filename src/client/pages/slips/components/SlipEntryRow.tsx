@@ -111,7 +111,12 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
 
         <div className="flex-1 space-y-3 min-w-0">
           <div>
-            <label className="block text-xs font-medium text-neutral-500 mb-1">Farmer</label>
+            <label className="block text-xs font-medium text-neutral-500 mb-1">
+              Farmer
+              {entry.raw_ocr.rawName && (
+                <span className="font-normal text-neutral-400"> · slip says <span lang="hi" className="text-neutral-600">{entry.raw_ocr.rawName}</span></span>
+              )}
+            </label>
             <FarmerCombobox
               roster={roster}
               villageId={villageId}

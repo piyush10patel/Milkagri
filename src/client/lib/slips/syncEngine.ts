@@ -18,10 +18,17 @@ import {
   dequeueSync,
   enqueueSync,
 } from './offlineDb';
+import { containsDevanagari } from './phonetic';
 import type { SlipBatch, SlipEntry } from './types';
 
 interface MilkCollectionResponse {
   id: string;
+}
+
+/** Only a short, Hindi-script name is worth sending; anything else could only fail validation. */
+function slipNameForServer(rawName: string | undefined): string | null {
+  const name = rawName?.replace(/\s+/g, ' ').trim() ?? '';
+  return name && name.length <= 120 && containsDevanagari(name) ? name : null;
 }
 
 async function syncEntry(batch: SlipBatch, entry: SlipEntry): Promise<void> {
@@ -31,6 +38,8 @@ async function syncEntry(batch: SlipBatch, entry: SlipEntry): Promise<void> {
     throw new Error(`Entry ${entry.id} is approved but missing verified farmer/total`);
   }
 
+  // Lets the server learn the farmer's Hindi name from the slip if it has none.
+  const slipName = slipNameForServer(entry.raw_ocr.rawName);
   const result = await api.post<MilkCollectionResponse>('/api/milk-collections', {
     villageId: batch.villageId,
     farmerId: entry.verified_farmer_id,
@@ -38,6 +47,7 @@ async function syncEntry(batch: SlipBatch, entry: SlipEntry): Promise<void> {
     deliverySession: batch.deliverySession,
     quantity: entry.verified_total,
     notes: `Slip ingest · batch ${batch.id} · row ${entry.rowIndex + 1}`,
+    ...(slipName ? { slipName } : {}),
   });
 
   await updateSlipEntry(entry.id, {

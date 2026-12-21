@@ -2,10 +2,12 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { FarmerName } from '@/components/FarmerName';
 
 interface FarmerReportRow {
   farmerId: string;
   farmerName: string;
+  farmerNameHi?: string | null;
   villageId: string;
   villageName: string;
   totalMorningQuantity: number;
@@ -124,7 +126,7 @@ export default function FarmerMilkReportPage() {
             <tbody className="divide-y divide-gray-200">
               {rows.map((row) => (
                 <tr key={row.farmerId} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 text-sm text-gray-900 font-medium">{row.farmerName}</td>
+                  <td className="px-4 py-3 text-sm text-gray-900 font-medium"><FarmerName name={row.farmerName} nameHi={row.farmerNameHi} /></td>
                   <td className="px-4 py-3 text-sm text-gray-600">{row.villageName}</td>
                   <td className="px-4 py-3 text-right text-sm text-gray-700">{row.totalMorningQuantity.toFixed(3)}</td>
                   <td className="px-4 py-3 text-right text-sm text-gray-700">{row.totalEveningQuantity.toFixed(3)}</td>

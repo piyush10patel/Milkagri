@@ -1,0 +1,45 @@
+import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), postForm: vi.fn() } }));
+
+import { chooseFarmer, farmerHint } from './cloudOcr';
+import type { FarmerRosterEntry } from './types';
+
+function farmer(id: string, name: string, hindiName: string | null = null): FarmerRosterEntry {
+  return { id, name_hi: name, hindiName, village: 'Anandpur', villageId: 'v1', aliases: [], isActive: true, updatedAt: '' };
+}
+
+const roster = [
+  farmer('f1', 'Ramlal'),
+  farmer('f2', 'Sunita Devi', 'सुनीता देवी'),
+  farmer('f3', 'Mahesh'),
+  farmer('f4', 'Ramesh'),
+];
+
+describe('farmerHint', () => {
+  it('adds the Hindi name when known', () => {
+    expect(farmerHint(roster[0])).toBe('Ramlal');
+    expect(farmerHint(roster[1])).toBe('Sunita Devi (सुनीता देवी)');
+  });
+});
+
+describe('chooseFarmer', () => {
+  it('matches a Hindi slip name to an English farmer even without an AI pick', () => {
+    expect(chooseFarmer({ name: 'रामलाल', match: '' }, roster, 'v1').farmer?.id).toBe('f1');
+    expect(chooseFarmer({ name: 'महेश', match: '' }, roster, 'v1').farmer?.id).toBe('f3');
+  });
+
+  it('uses the AI pick, including one copied with its Hindi hint', () => {
+    expect(chooseFarmer({ name: 'सुनीता', match: 'Sunita Devi (सुनीता देवी)' }, roster, 'v1').farmer?.id).toBe('f2');
+    expect(chooseFarmer({ name: '???', match: 'Ramlal' }, roster, 'v1').farmer?.id).toBe('f1');
+  });
+
+  it('trusts a clear reading over a conflicting AI pick', () => {
+    expect(chooseFarmer({ name: 'महेश', match: 'Ramesh' }, roster, 'v1').farmer?.id).toBe('f3');
+  });
+
+  it('ignores an AI pick that is not on the list and leaves unknown names unmatched', () => {
+    const choice = chooseFarmer({ name: 'गोपाल', match: 'Gopal' }, roster, 'v1');
+    expect(choice.farmer).toBeNull();
+  });
+});

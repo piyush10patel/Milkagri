@@ -5,11 +5,59 @@
 import { v4 as uuidv4 } from 'uuid';
 import { api } from '@/lib/api';
 import { parseSlipRow } from './numeralParser';
-import { matchFarmer } from './farmerMatcher';
+import { matchFarmer, scoreFarmer } from './farmerMatcher';
 import type { CloudOcrStatus, CloudSlipResult, FarmerRosterEntry, QuarterTally, SlipEntry } from './types';
 
 // Minimum fuzzy-match score for a farmer to be pre-selected on a row.
 export const AUTO_MATCH_THRESHOLD = 0.6;
+// A read this strong overrides a different farmer picked by the AI.
+const STRONG_READ = 0.9;
+// The AI's pick must resolve to a roster farmer at least this closely.
+const AI_PICK_RESOLVE = 0.85;
+
+/** The line each farmer gets in the AI's hint list: "Ramlal (रामलाल)" or "Ramlal". */
+export function farmerHint(farmer: FarmerRosterEntry): string {
+  return farmer.hindiName && farmer.hindiName !== farmer.name_hi
+    ? `${farmer.name_hi} (${farmer.hindiName})`
+    : farmer.name_hi;
+}
+
+function normalizeHint(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Resolves the AI's "match" (copied from the hint list) back to a roster farmer. */
+function resolveAiPick(match: string, villageRoster: FarmerRosterEntry[], villageId: string): FarmerRosterEntry | null {
+  const wanted = normalizeHint(match);
+  if (!wanted) return null;
+  const exact = villageRoster.find((farmer) =>
+    [farmerHint(farmer), farmer.name_hi, farmer.hindiName ?? ''].some((name) => name && normalizeHint(name) === wanted),
+  );
+  if (exact) return exact;
+  const close = matchFarmer(match, villageRoster, { villageId, limit: 1 })[0];
+  return close && close.score >= AI_PICK_RESOLVE ? close.farmer : null;
+}
+
+/**
+ * Picks the farmer for one slip row from two independent signals: the AI's
+ * own pick from the village list, and a sound-based match of the name as
+ * written (so "रामलाल" finds "Ramlal" even when the AI didn't pick). The
+ * AI's pick wins unless the written name very clearly reads as someone else.
+ */
+export function chooseFarmer(
+  row: { name: string; match: string },
+  villageRoster: FarmerRosterEntry[],
+  villageId: string,
+): { farmer: FarmerRosterEntry | null; score: number | null } {
+  const read = row.name ? matchFarmer(row.name, villageRoster, { villageId, limit: 1 })[0] ?? null : null;
+  const aiPick = resolveAiPick(row.match ?? '', villageRoster, villageId);
+
+  if (aiPick && !(read && read.farmer.id !== aiPick.id && read.score >= STRONG_READ)) {
+    return { farmer: aiPick, score: row.name ? scoreFarmer(row.name, aiPick).score : null };
+  }
+  if (read && read.score >= AUTO_MATCH_THRESHOLD) return { farmer: read.farmer, score: read.score };
+  return { farmer: null, score: read?.score ?? null };
+}
 
 export function getCloudOcrStatus(): Promise<CloudOcrStatus> {
   return api.get<CloudOcrStatus>('/api/slips/cloud-status');
@@ -39,15 +87,12 @@ export async function scanSlipToEntries(
   villageId: string,
 ): Promise<SlipEntry[]> {
   const villageRoster = roster.filter((f) => f.villageId === villageId && f.isActive);
-  const result = await analyzeSlipWithCloud(
-    image,
-    villageRoster.map((f) => f.name_hi),
-  );
+  const result = await analyzeSlipWithCloud(image, villageRoster.map(farmerHint));
 
   return result.rows.map((row, index) => {
     const parsed = parseSlipRow(row.whole, row.tally);
-    const best = matchFarmer(row.name, villageRoster, { villageId, limit: 1 })[0] ?? null;
-    const matchedFarmerId = best && best.score >= AUTO_MATCH_THRESHOLD ? best.farmer.id : null;
+    const choice = chooseFarmer(row, villageRoster, villageId);
+    const matchedFarmerId = choice.farmer?.id ?? null;
     const tallyCount = parsed.tallyCount;
     const safeTallyCount: QuarterTally | null =
       tallyCount === 0 || tallyCount === 1 || tallyCount === 2 || tallyCount === 3 ? tallyCount : null;
@@ -69,7 +114,7 @@ export async function scanSlipToEntries(
       ocr_tally_count: tallyCount,
       ocr_total: parsed.total,
       ocr_matched_farmer_id: matchedFarmerId,
-      ocr_match_score: best?.score ?? null,
+      ocr_match_score: choice.score,
       verified_farmer_id: matchedFarmerId,
       verified_whole: parsed.whole,
       verified_tally_count: safeTallyCount,

@@ -62,15 +62,25 @@ export const updateVillageStopSchema = z.object({
   message: 'At least one field must be provided',
 });
 
+// Optional Hindi-script name; an empty string clears it.
+const farmerHindiNameSchema = z
+  .string()
+  .trim()
+  .max(255, 'Hindi name is too long')
+  .nullable()
+  .transform((value) => (value ? value : null));
+
 export const createFarmerSchema = z.object({
   villageId: z.string().uuid('Invalid village ID'),
   name: z.string().trim().min(1, 'Farmer name is required').max(255, 'Farmer name is too long'),
+  nameHi: farmerHindiNameSchema.optional(),
 });
 
 export const updateFarmerSchema = z.object({
   name: z.string().trim().min(1, 'Farmer name is required').max(255, 'Farmer name is too long').optional(),
+  nameHi: farmerHindiNameSchema.optional(),
   isActive: z.boolean().optional(),
-}).refine((value) => value.name !== undefined || value.isActive !== undefined, {
+}).refine((value) => value.name !== undefined || value.nameHi !== undefined || value.isActive !== undefined, {
   message: 'At least one field must be provided',
 });
 
@@ -81,6 +91,9 @@ export const saveMilkCollectionSchema = z.object({
   deliverySession: z.enum(['morning', 'evening']),
   quantity: z.number().positive('Quantity must be positive'),
   notes: z.string().trim().max(2000, 'Notes are too long').optional().or(z.literal('')),
+  // The name as written on a scanned slip; saved as the farmer's Hindi name
+  // if they have none yet.
+  slipName: z.string().trim().max(120, 'Slip name is too long').optional(),
 });
 
 export const saveVillageIndividualCollectionSchema = z.object({

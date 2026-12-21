@@ -6,6 +6,7 @@ const mockMilkCollectionFindMany = vi.fn();
 const mockVillageIndividualCollectionFindMany = vi.fn();
 const mockFarmerFindMany = vi.fn();
 const mockFarmerFindUnique = vi.fn();
+const mockFarmerUpdateMany = vi.fn();
 const mockUserFindUnique = vi.fn();
 const mockUserFindMany = vi.fn();
 const mockMilkCollectionRouteStopFindMany = vi.fn();
@@ -41,6 +42,7 @@ vi.mock('../../index.js', () => ({
     farmer: {
       findMany: (...args: any[]) => mockFarmerFindMany(...args),
       findUnique: (...args: any[]) => mockFarmerFindUnique(...args),
+      updateMany: (...args: any[]) => mockFarmerUpdateMany(...args),
     },
     user: {
       findUnique: (...args: any[]) => mockUserFindUnique(...args),
@@ -64,6 +66,7 @@ vi.mock('../../index.js', () => ({
 import {
   getAgentCollectionDashboard,
   getMilkCollectionSummary,
+  hindiNameFromSlip,
   saveCollectionRouteStops,
   saveMilkCollection,
 } from './milk-collections.service.js';
@@ -266,6 +269,67 @@ describe('saveMilkCollection', () => {
       }),
     );
     expect(mockMilkCollectionUpsert).toHaveBeenCalled();
+    expect(mockFarmerUpdateMany).not.toHaveBeenCalled();
+  });
+
+  describe('learning a Hindi name from a scanned slip', () => {
+    const input = {
+      villageId: 'village-1',
+      farmerId: 'farmer-1',
+      collectionDate: '2026-06-04',
+      deliverySession: 'morning' as const,
+      quantity: 2,
+    };
+
+    beforeEach(() => {
+      mockUserFindUnique.mockResolvedValue({ role: 'admin' });
+      mockMilkCollectionUpsert.mockResolvedValue({ id: 'collection-1' });
+    });
+
+    function farmerWith(nameHi: string | null) {
+      mockFarmerFindUnique.mockResolvedValue({
+        id: 'farmer-1',
+        name: 'Ramlal',
+        nameHi,
+        villageId: 'village-1',
+        isActive: true,
+        village: { id: 'village-1', isActive: true },
+      });
+    }
+
+    it('saves the slip name when the farmer has no Hindi name yet', async () => {
+      farmerWith(null);
+      await saveMilkCollection({ ...input, slipName: ' रामलाल ' }, 'admin-1');
+      expect(mockFarmerUpdateMany).toHaveBeenCalledWith({
+        where: { id: 'farmer-1', nameHi: null },
+        data: { nameHi: 'रामलाल' },
+      });
+    });
+
+    it('never overwrites an existing Hindi name', async () => {
+      farmerWith('रामलाल जी');
+      await saveMilkCollection({ ...input, slipName: 'रामलाल' }, 'admin-1');
+      expect(mockFarmerUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it('ignores a slip name that is not Hindi script', async () => {
+      farmerWith(null);
+      await saveMilkCollection({ ...input, slipName: 'Ramlal' }, 'admin-1');
+      expect(mockFarmerUpdateMany).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('hindiNameFromSlip', () => {
+  it('accepts pure Devanagari and tidies spacing', () => {
+    expect(hindiNameFromSlip('  राम   लाल ')).toBe('राम लाल');
+  });
+
+  it('rejects empty, English and mixed-script names', () => {
+    expect(hindiNameFromSlip(undefined)).toBeNull();
+    expect(hindiNameFromSlip('')).toBeNull();
+    expect(hindiNameFromSlip('Ramlal')).toBeNull();
+    expect(hindiNameFromSlip('रामलाल 12')).toBeNull();
   });
 });
 

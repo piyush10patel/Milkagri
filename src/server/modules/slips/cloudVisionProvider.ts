@@ -25,13 +25,13 @@ The slip may be printed or handwritten. Names are often handwritten, in Hindi (D
 
 Transcribe every farmer row from top to bottom. Rules:
 - Every row that has a quantity must be returned, even when its name is handwritten, faint or hard to read. Never drop a row and never leave "name" empty when anything is written there.
-- "name": the farmer's name in its original script. Devanagari stays Devanagari, English stays English. Never translate or transliterate.
+- "name": the farmer's name exactly as written, in its original script. Devanagari stays Devanagari, English stays English. Never translate or transliterate it.
 - "whole": the whole-number column. These slips use traditional Hindi (Devanagari) numerals, so copy them as Devanagari digits exactly as written: ० १ २ ३ ४ ५ ६ ७ ८ ९ (= 0 1 2 3 4 5 6 7 8 9). Never convert them to English digits. Watch out: the Hindi one (१) looks like an English 9 — on these slips that shape is ONE (१), not nine. Use English digits only if that row is clearly written in English numerals. Empty string if blank.
 - "tally": one "|" character per tally stroke in the quarter column, e.g. "||" for two strokes. Empty string if there are none.
 - Do NOT add, compute or total anything. Skip header rows, total rows, dates and signatures.
 - Never invent a row that is not on the slip.`;
 
-const OUTPUT_FORMAT = `Respond with only JSON in this shape: {"rows":[{"name":"...","whole":"...","tally":"..."}]}`;
+const OUTPUT_FORMAT = `Respond with only JSON in this shape: {"rows":[{"name":"...","match":"...","whole":"...","tally":"..."}]}`;
 
 /** Farmer names arrive from the client — keep them short, single-line and bounded. */
 export function sanitizeFarmerNames(input: unknown): string[] {
@@ -47,10 +47,11 @@ export function sanitizeFarmerNames(input: unknown): string[] {
 }
 
 export function buildPrompt(farmerNames: string[]): string {
-  if (farmerNames.length === 0) return `${BASE_PROMPT}\n\n${OUTPUT_FORMAT}`;
+  if (farmerNames.length === 0) return `${BASE_PROMPT}\n- "match": always "".\n\n${OUTPUT_FORMAT}`;
   return `${BASE_PROMPT}
+- "match": which registered farmer (list below) this row is, copied character-for-character from the list. The list is often in English while the slip is in Hindi: "रामलाल" on the slip is "Ramlal" in the list. Compare how the names sound, not their script or spelling. Use "" when the row is not clearly one of them — never guess.
 
-These are the farmers registered in this village. Use them to decipher hard-to-read handwriting: when a written name is recognisably one of them (even if spelled differently or in the other script), output the name exactly as it appears in this list. When it is not one of them, transcribe what is written. Do not add a row for a listed farmer who is not on the slip.
+These are the farmers registered in this village. They also help decipher hard-to-read handwriting, but "name" must still be what is written. Do not add a row for a listed farmer who is not on the slip.
 ${farmerNames.map((name) => `- ${name}`).join('\n')}
 
 ${OUTPUT_FORMAT}`;
@@ -80,10 +81,11 @@ const SLIP_SCHEMA = {
         type: 'object',
         properties: {
           name: { type: 'string' },
+          match: { type: 'string' },
           whole: { type: 'string' },
           tally: { type: 'string' },
         },
-        required: ['name', 'whole', 'tally'],
+        required: ['name', 'match', 'whole', 'tally'],
       },
     },
   },
@@ -158,7 +160,7 @@ export function normalizeModelRows(rawContent: string): CloudSlipRow[] {
         typeof tallyRaw === 'number' && Number.isInteger(tallyRaw) && tallyRaw >= 0 && tallyRaw <= 10
           ? '|'.repeat(tallyRaw)
           : asCell(tallyRaw);
-      return { name: asCell(row.name), whole: asCell(row.whole), tally };
+      return { name: asCell(row.name), match: asCell(row.match), whole: asCell(row.whole), tally };
     })
     .filter((row) => row.name !== '' || row.whole !== '' || row.tally !== '');
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "farmers" ADD COLUMN "name_hi" VARCHAR(255);

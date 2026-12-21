@@ -3,12 +3,14 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { IngestAiModal } from './IngestAiModal';
+import { FarmerName, farmerLabel } from '@/components/FarmerName';
 
 type DeliverySession = 'morning' | 'evening';
 
 interface Farmer {
   id: string;
   name: string;
+  nameHi?: string | null;
   isActive: boolean;
 }
 
@@ -40,6 +42,7 @@ interface VillageRow {
 interface FarmerRow {
   farmerId: string;
   farmerName: string;
+  farmerNameHi?: string | null;
   villageId: string;
   isActive: boolean;
   morningQuantity: number;
@@ -52,6 +55,7 @@ interface MilkCollectionEntry {
   villageId: string;
   farmerId: string;
   farmerName: string;
+  farmerNameHi?: string | null;
   deliverySession: DeliverySession;
   quantity: number;
   notes?: string | null;
@@ -237,7 +241,7 @@ export default function VillageCollectionDetailPage() {
                 return (
                   <tr key={row.farmerId} className="hover:bg-gray-50">
                     <td className="px-4 py-3 text-sm text-gray-900">
-                      <div className="font-medium">{row.farmerName}</div>
+                      <FarmerName name={row.farmerName} nameHi={row.farmerNameHi} className="font-medium" />
                       <div className="text-xs text-gray-500">{row.isActive ? 'Active' : 'Inactive'}</div>
                     </td>
                     <td className="px-4 py-3 text-right text-sm text-gray-900">{row.morningQuantity}</td>
@@ -360,7 +364,7 @@ function CollectionPanel({ title, entries }: { title: string; entries: MilkColle
           <div key={entry.id} className="px-4 py-3 text-sm">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <p className="font-medium text-gray-900">{entry.farmerName}</p>
+                <FarmerName name={entry.farmerName} nameHi={entry.farmerNameHi} className="font-medium text-gray-900" />
                 <p className="text-xs text-gray-500">{fmtDateTime(entry.recordedAt)}</p>
               </div>
               <div className="text-right">
@@ -387,6 +391,7 @@ function FarmerModal({
   onSaved: () => void;
 }) {
   const [name, setName] = useState('');
+  const [nameHi, setNameHi] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [lastAdded, setLastAdded] = useState<string | null>(null);
@@ -396,13 +401,14 @@ function FarmerModal({
     setSubmitting(true);
     setError('');
     try {
-      await api.post('/api/v1/milk-collections/farmers', { villageId: village.id, name });
+      await api.post('/api/v1/milk-collections/farmers', { villageId: village.id, name, nameHi: nameHi.trim() || null });
       onSaved();
       // Stay open and clear the field instead of closing — adding farmers
       // to a village is usually a batch of several in a row, and closing
       // after every single one forced a reopen-and-reselect for each.
       setLastAdded(name);
       setName('');
+      setNameHi('');
     } catch (err: any) {
       setError(err.message || 'Failed to add farmer');
     } finally {
@@ -420,6 +426,10 @@ function FarmerModal({
         <Field label="Farmer Name">
           <input value={name} onChange={(e) => { setLastAdded(null); setName(e.target.value); }} className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" required />
         </Field>
+        <Field label="Name in Hindi">
+          <input value={nameHi} onChange={(e) => setNameHi(e.target.value)} lang="hi" placeholder="e.g. रामलाल" className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          <p className="mt-1 text-xs text-gray-500">Optional. Filled in automatically the first time this farmer is matched on a scanned slip.</p>
+        </Field>
         <ModalActions onClose={onClose} submitting={submitting} submitLabel="Save Farmer" closeLabel={lastAdded ? 'Done' : 'Cancel'} />
       </form>
     </ModalShell>
@@ -436,6 +446,7 @@ function FarmerManageModal({
   onSaved: () => void;
 }) {
   const [name, setName] = useState(farmer.name);
+  const [nameHi, setNameHi] = useState(farmer.nameHi ?? '');
   const [isActive, setIsActive] = useState(farmer.isActive);
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -446,7 +457,7 @@ function FarmerManageModal({
     setSubmitting(true);
     setError('');
     try {
-      await api.put(`/api/v1/milk-collections/farmers/${farmer.id}`, { name, isActive });
+      await api.put(`/api/v1/milk-collections/farmers/${farmer.id}`, { name, nameHi: nameHi.trim() || null, isActive });
       onSaved();
     } catch (err: any) {
       setError(err.message || 'Failed to update farmer');
@@ -469,11 +480,15 @@ function FarmerManageModal({
   }
 
   return (
-    <ModalShell title={`Manage ${farmer.name}`} onClose={onClose}>
+    <ModalShell title={`Manage ${farmerLabel(farmer.name, farmer.nameHi)}`} onClose={onClose}>
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
       <form onSubmit={handleSubmit} className="mt-4 space-y-4">
         <Field label="Farmer Name">
           <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" required />
+        </Field>
+        <Field label="Name in Hindi">
+          <input value={nameHi} onChange={(e) => setNameHi(e.target.value)} lang="hi" placeholder="e.g. रामलाल" className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          <p className="mt-1 text-xs text-gray-500">Optional. Filled in automatically the first time this farmer is matched on a scanned slip.</p>
         </Field>
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="rounded border-gray-300" />
@@ -564,7 +579,7 @@ function CollectionEntryModal({
   }
 
   return (
-    <ModalShell title={`Record Collection for ${farmer.name}`} onClose={onClose}>
+    <ModalShell title={`Record Collection for ${farmerLabel(farmer.name, farmer.nameHi)}`} onClose={onClose}>
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
       {saved && !error && (
         <p className="mt-3 text-sm text-emerald-600">Saved. You can keep adjusting this entry or close when done.</p>

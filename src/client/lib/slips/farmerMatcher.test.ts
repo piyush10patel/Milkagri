@@ -100,6 +100,20 @@ describe('matchFarmer', () => {
     expect(results).toHaveLength(0);
   });
 
+  it('matches a Hindi slip name to a farmer saved in English', () => {
+    const english = [farmer({ id: 'e1', name_hi: 'Ramlal' }), farmer({ id: 'e2', name_hi: 'Sunita Devi' })];
+    const results = matchFarmer('रामलाल', english, { villageId: 'v1' });
+    expect(results[0].farmer.id).toBe('e1');
+    expect(results[0].score).toBe(1);
+  });
+
+  it('matches on a farmer\'s saved Hindi name', () => {
+    const withHindi = [farmer({ id: 'h1', name_hi: 'Bhola', hindiName: 'भोला नाथ' })];
+    const results = matchFarmer('भोला नाथ', withHindi, { villageId: 'v1' });
+    expect(results[0].matchedOn).toBe('hindi_name');
+    expect(results[0].score).toBe(1);
+  });
+
   it('respects the result limit and keeps best-first order', () => {
     const results = matchFarmer('राम कुमार', roster, { limit: 2 });
     expect(results.length).toBeLessThanOrEqual(2);

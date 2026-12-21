@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import { IngestAiModal } from './IngestAiModal';
 import { cn } from '@/lib/cn';
+import { FarmerName } from '@/components/FarmerName';
 
 type DeliverySession = 'morning' | 'evening';
 
@@ -17,6 +18,7 @@ interface Village {
 interface FarmerRow {
   farmerId: string;
   farmerName: string;
+  farmerNameHi?: string | null;
   villageId: string;
   isActive: boolean;
   morningQuantity: number;
@@ -218,7 +220,7 @@ export default function AgentVillageCollectionPage() {
                 const total = (Number(local.morning) || 0) + (Number(local.evening) || 0);
                 return (
                   <tr key={row.farmerId} className="hover:bg-gray-50">
-                    <td className="px-4 py-2.5 text-sm text-gray-900">{row.farmerName}</td>
+                    <td className="px-4 py-2.5 text-sm text-gray-900"><FarmerName name={row.farmerName} nameHi={row.farmerNameHi} /></td>
                     <td className="px-4 py-2.5 text-right">
                       {session === 'morning' ? (
                         <input
@@ -273,7 +275,7 @@ export default function AgentVillageCollectionPage() {
         <IngestAiModal
           villageId={selectedVillage.id}
           villageName={selectedVillage.name}
-          farmers={farmerRows.map((row) => ({ id: row.farmerId, name: row.farmerName, isActive: row.isActive }))}
+          farmers={farmerRows.map((row) => ({ id: row.farmerId, name: row.farmerName, nameHi: row.farmerNameHi, isActive: row.isActive }))}
           date={date}
           onClose={() => setIngestOpen(false)}
           onRecorded={() => refetch()}

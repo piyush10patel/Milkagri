@@ -3,6 +3,7 @@
 // to unit test and to re-run against a different roster slice (e.g. only
 // one village) from the UI.
 
+import { soundSimilarity } from './phonetic';
 import type { FarmerRosterEntry } from './types';
 
 /** Collapses whitespace and strips punctuation that OCR sometimes injects between words. */
@@ -79,23 +80,24 @@ export function tokenSimilarity(a: string, b: string): number {
 }
 
 /**
- * Blended score: primarily edit-distance similarity, with a token-overlap
- * boost. Normalizes each string once (not once per sub-score) — this runs
- * once per roster entry per keystroke in the farmer combobox, so avoiding
- * redundant normalization matters.
+ * Blended score: the better of spelling similarity (edit distance with a
+ * token-overlap boost) and sound similarity. Sound similarity is what lets
+ * a slip's "रामलाल" match a farmer saved as "Ramlal", and "Raamlaal" match
+ * "Ram Lal". Normalizes each string once — this runs once per roster entry
+ * per keystroke in the farmer combobox.
  */
 function combinedScore(raw: string, candidate: string): number {
   const normRaw = normalizeName(raw);
   const normCandidate = normalizeName(candidate);
   const lev = levenshteinSimilarityNormalized(normRaw, normCandidate);
   const token = tokenSimilarityNormalized(normRaw, normCandidate);
-  return Math.max(lev, 0.7 * lev + 0.3 * token);
+  return Math.max(lev, 0.7 * lev + 0.3 * token, soundSimilarity(raw, candidate));
 }
 
 export interface FarmerMatch {
   farmer: FarmerRosterEntry;
   score: number;
-  matchedOn: 'name_hi' | 'name_en' | 'alias';
+  matchedOn: 'name_hi' | 'name_en' | 'hindi_name' | 'alias';
 }
 
 export interface MatchOptions {
@@ -107,9 +109,26 @@ export interface MatchOptions {
   limit?: number;
 }
 
+/** One farmer's best-scoring match against a raw name, over every name it is known by. */
+export function scoreFarmer(rawName: string, farmer: FarmerRosterEntry): FarmerMatch {
+  const candidates: Array<{ value: string; matchedOn: FarmerMatch['matchedOn'] }> = [
+    { value: farmer.name_hi, matchedOn: 'name_hi' },
+    ...(farmer.name_en ? [{ value: farmer.name_en, matchedOn: 'name_en' as const }] : []),
+    ...(farmer.hindiName ? [{ value: farmer.hindiName, matchedOn: 'hindi_name' as const }] : []),
+    ...farmer.aliases.map((alias) => ({ value: alias, matchedOn: 'alias' as const })),
+  ];
+
+  let best: FarmerMatch = { farmer, score: 0, matchedOn: 'name_hi' };
+  for (const candidate of candidates) {
+    const score = combinedScore(rawName, candidate.value);
+    if (score > best.score) best = { farmer, score, matchedOn: candidate.matchedOn };
+  }
+  return best;
+}
+
 /**
  * Ranks every roster entry (optionally scoped to one village) against the
- * raw OCR'd name, checking name_hi, name_en, and every alias, and keeping
+ * raw OCR'd name, checking every name each farmer is known by and keeping
  * each farmer's single best-scoring match. Returns candidates sorted
  * highest score first.
  */
@@ -124,22 +143,8 @@ export function matchFarmer(
   const results: FarmerMatch[] = [];
 
   for (const farmer of pool) {
-    let best: FarmerMatch | null = null;
-
-    const candidates: Array<{ value: string; matchedOn: FarmerMatch['matchedOn'] }> = [
-      { value: farmer.name_hi, matchedOn: 'name_hi' },
-      ...(farmer.name_en ? [{ value: farmer.name_en, matchedOn: 'name_en' as const }] : []),
-      ...farmer.aliases.map((alias) => ({ value: alias, matchedOn: 'alias' as const })),
-    ];
-
-    for (const candidate of candidates) {
-      const score = combinedScore(rawName, candidate.value);
-      if (!best || score > best.score) {
-        best = { farmer, score, matchedOn: candidate.matchedOn };
-      }
-    }
-
-    if (best && best.score >= minScore) {
+    const best = scoreFarmer(rawName, farmer);
+    if (best.score >= minScore) {
       results.push(best);
     }
   }

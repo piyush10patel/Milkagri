@@ -585,6 +585,9 @@ model Farmer {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   villageId String   @map("village_id") @db.Uuid
   name      String   @db.VarChar(255)
+  // Name in Hindi script, shown next to `name`. Learned from approved slip
+  // scans when empty, or typed in by an admin.
+  nameHi    String?  @map("name_hi") @db.VarChar(255)
   isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
