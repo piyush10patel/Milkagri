@@ -5,14 +5,17 @@
  */
 
 import { AppError } from '../../lib/errors.js';
+import { HINDI_DIGIT_KEY_PNG_BASE64 } from './hindiDigitKey.js';
 import type { CloudOcrStatus, CloudSlipResult, CloudSlipRow } from './slips.types.js';
 
 const TOGETHER_URL = 'https://api.together.xyz/v1/chat/completions';
 // Together's recommended serverless vision model; cheap and reads Devanagari.
 const DEFAULT_MODEL = 'Qwen/Qwen3.5-9B';
-const REQUEST_TIMEOUT_MS = 60_000;
-// A full slip is ~200 short rows at most; leave room so the JSON never truncates.
-const MAX_OUTPUT_TOKENS = 8_000;
+// Thinking models take a while on a dense slip; the server allows 5 minutes per request.
+const REQUEST_TIMEOUT_MS = 150_000;
+// A full slip is ~200 short rows at most, plus the model's thinking, which
+// counts against this too. Leave room so the JSON never truncates.
+const MAX_OUTPUT_TOKENS = 16_000;
 const MAX_ROWS = 200;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -35,9 +38,10 @@ const HINDI_DIGITS_GUIDE = `The quantities on this slip are written in Hindi (De
   २ (2): looks like an English "2" — a curve on top and a stroke along the bottom, often with a small curl at the bottom-left.
   ३ (3): like an English "3" with an extra tail at the bottom.
   ४ (4): looks like an English "8" (two loops, often open at the top). That shape is ALWAYS ४ (four). Never write ८ for it.
-  ५ (5), ६ (6): write them as you see them.
+  ५ (5): like a "ч" — a small cup with a tail going down on the right.
+  ६ (6): like a "ξ" or a reversed "3" with a tail on the right.
   ७ (7): a "v" or tick shape whose left arm ends in a small curl or hook at the top.
-  ८ (8): one open, angled stroke like "<" or a "c" — no loop, no curl, no flat bottom stroke. It looks NOTHING like an English "8".
+  ८ (8): one open stroke like a curved "L" or "<" — no loop, no curl, no flat bottom stroke. It looks NOTHING like an English "8".
   ९ (9): a loop with a tail that curls back to the left — not the plain "9" shape, which is १.
 
 The digits most often confused on these slips — check each one before writing it:
@@ -114,13 +118,24 @@ function getModel(): string {
 }
 
 /**
- * Together's hybrid models (Qwen3.5, Kimi, GLM) think by default. Plain
- * transcription gains little from it and it costs seconds and tokens per
- * slip, so it is off unless TOGETHER_REASONING=default, which sends nothing
- * and leaves it to the model (for models that reject the switch).
+ * Together's hybrid models (Qwen3.5, Kimi, GLM) think before answering by
+ * default. That is left on: with it off the model writes its first
+ * impression of each digit, which for a Hindi ४ or १ is the English 8 or 9
+ * it resembles. TOGETHER_REASONING=off turns it off (faster, cheaper, worse
+ * on digits).
  */
 function reasoningParams(): Record<string, unknown> {
-  return process.env.TOGETHER_REASONING?.trim() === 'default' ? {} : { reasoning: { enabled: false } };
+  return process.env.TOGETHER_REASONING?.trim() === 'off' ? { reasoning: { enabled: false } } : {};
+}
+
+/**
+ * A second, independent reading of just the quantity column, compared row
+ * by row with the main reading. Where they disagree the row is flagged for a
+ * person instead of a wrong number slipping through. SLIP_DOUBLE_CHECK=off
+ * skips it (half the cost per slip).
+ */
+function doubleCheckEnabled(): boolean {
+  return process.env.SLIP_DOUBLE_CHECK?.trim() !== 'off';
 }
 
 /** Constrains the model's output to the row shape normalizeModelRows expects. */
@@ -150,12 +165,27 @@ export interface SlipRequestOptions {
   part?: SlipPart;
 }
 
+const DIGIT_KEY_NOTE =
+  'Image 1 is a printed reference key of the Hindi digits with their values and the look-alikes to watch for. Match every digit on the slip against it. Image 2 is the slip.';
+
+/** The user turn: for Hindi slips the digit key first, then the slip image. */
+function userContent(note: string, mimeType: string, imageBase64: string, numerals: SlipNumerals): unknown[] {
+  const slip = { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } };
+  if (numerals !== 'hindi') return [{ type: 'text', text: note }, slip];
+  return [
+    { type: 'text', text: `${DIGIT_KEY_NOTE} ${note}` },
+    { type: 'image_url', image_url: { url: `data:image/png;base64,${HINDI_DIGIT_KEY_PNG_BASE64}` } },
+    slip,
+  ];
+}
+
 export function buildRequestBody(
   model: string,
   mimeType: string,
   imageBase64: string,
   options: SlipRequestOptions = {},
 ): Record<string, unknown> {
+  const numerals = options.numerals ?? 'hindi';
   return {
     model,
     temperature: 0,
@@ -163,16 +193,111 @@ export function buildRequestBody(
     response_format: { type: 'json_schema', json_schema: { name: 'slip_rows', schema: SLIP_SCHEMA } },
     ...reasoningParams(),
     messages: [
-      { role: 'system', content: buildPrompt(options.farmerNames ?? [], options.numerals ?? 'hindi') },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: buildImageNote(options.part) },
-          { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
-        ],
-      },
+      { role: 'system', content: buildPrompt(options.farmerNames ?? [], numerals) },
+      { role: 'user', content: userContent(buildImageNote(options.part), mimeType, imageBase64, numerals) },
     ],
   };
+}
+
+/** Constrains the check reading to the quantity column only. */
+const CHECK_SCHEMA = {
+  type: 'object',
+  properties: {
+    rows: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { whole: { type: 'string' }, tally: { type: 'string' } },
+        required: ['whole', 'tally'],
+      },
+    },
+  },
+  required: ['rows'],
+};
+
+export function buildCheckPrompt(numerals: SlipNumerals): string {
+  return `You double-check the numbers on a photo of a hand-written milk-collection slip from an Indian village dairy. Ignore the names: read ONLY the quantity columns, digit by digit. A wrong digit means a farmer is paid wrongly.
+
+Each row is one farmer: a name, then the whole number of litres, then 0-3 short vertical tally strokes (each a quarter litre).
+
+For every farmer row, top to bottom — every row that has a name or a quantity, including rows whose quantity is blank — output:
+- "whole": the whole-number column exactly as written. Empty string if blank.
+- "tally": one "|" per tally stroke. Empty string if none.
+Never skip a row, never add one, never compute or total anything. Skip headings, totals, dates and signatures.
+
+${numerals === 'hindi' ? HINDI_DIGITS_GUIDE : ENGLISH_DIGITS_GUIDE}
+
+Respond with only JSON in this shape: {"rows":[{"whole":"...","tally":"..."}]}`;
+}
+
+export function buildCheckRequestBody(
+  model: string,
+  mimeType: string,
+  imageBase64: string,
+  options: SlipRequestOptions = {},
+): Record<string, unknown> {
+  const numerals = options.numerals ?? 'hindi';
+  return {
+    model,
+    temperature: 0,
+    max_tokens: MAX_OUTPUT_TOKENS,
+    response_format: { type: 'json_schema', json_schema: { name: 'slip_quantities', schema: CHECK_SCHEMA } },
+    ...reasoningParams(),
+    messages: [
+      { role: 'system', content: buildCheckPrompt(numerals) },
+      { role: 'user', content: userContent(buildImageNote(options.part), mimeType, imageBase64, numerals) },
+    ],
+  };
+}
+
+const DEVANAGARI_DIGITS = '०१२३४५६७८९';
+
+/** Digits only, Hindi converted to English, so two readings can be compared by value. */
+export function digitValue(text: string): string {
+  return [...text]
+    .map((ch) => {
+      const i = DEVANAGARI_DIGITS.indexOf(ch);
+      return i >= 0 ? String(i) : ch;
+    })
+    .join('')
+    .replace(/\s+/g, '')
+    .replace(/^0+(?=\d)/, '');
+}
+
+function strokeCount(tally: string): number {
+  return [...tally].filter((ch) => ch === '|' || ch === '।' || ch === 'l' || ch === 'I').length + 2 * [...tally].filter((ch) => ch === '॥').length;
+}
+
+/**
+ * Marks rows where the check reading disagrees with the main reading. The
+ * two only line up row-for-row when they found the same number of rows;
+ * otherwise the main reading is returned unchanged.
+ */
+export function applyCheckReading(rows: CloudSlipRow[], check: Array<{ whole: string; tally: string }> | null): CloudSlipRow[] {
+  if (!check || check.length !== rows.length) return rows;
+  return rows.map((row, i) => {
+    const other = check[i];
+    const wholeDiffers = digitValue(row.whole) !== digitValue(other.whole);
+    const tallyDiffers = strokeCount(row.tally) !== strokeCount(other.tally);
+    if (!wholeDiffers && !tallyDiffers) return row;
+    return { ...row, checkWhole: other.whole, checkTally: other.tally };
+  });
+}
+
+/** Parses the check reading; null when it can't be used (the main reading still stands). */
+export function normalizeCheckRows(rawContent: string): Array<{ whole: string; tally: string }> | null {
+  let rows: unknown;
+  try {
+    rows = (parseModelJson(rawContent) as { rows?: unknown })?.rows;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(rows)) return null;
+  // Every row is kept, blank ones included, so it lines up with the main reading's rows.
+  return rows
+    .slice(0, MAX_ROWS)
+    .map((row) => (typeof row === 'object' && row !== null ? (row as Record<string, unknown>) : {}))
+    .map((row) => ({ whole: asCell(row.whole), tally: tallyCell(row.tally) }));
 }
 
 export function isCloudVisionConfigured(): boolean {
@@ -189,38 +314,37 @@ function asCell(value: unknown): string {
   return '';
 }
 
-/** Model output is untrusted — keep only well-formed rows, coerced to strings. */
-export function normalizeModelRows(rawContent: string): CloudSlipRow[] {
+/** The JSON object in a model's answer, ignoring any inline thinking around it. */
+function parseModelJson(rawContent: string): unknown {
   // Some reasoning models inline their thinking as <think>…</think> before the JSON.
   const content = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    return JSON.parse(content);
   } catch {
     const match = content.match(/\{[\s\S]*\}/);
     if (!match) throw new AppError('AI model returned an unreadable response.', 502, 'CLOUD_OCR_BAD_RESPONSE');
     try {
-      parsed = JSON.parse(match[0]);
+      return JSON.parse(match[0]);
     } catch {
       throw new AppError('AI model returned an unreadable response.', 502, 'CLOUD_OCR_BAD_RESPONSE');
     }
   }
+}
 
-  const rows = (parsed as { rows?: unknown })?.rows;
+/** Some models answer with a stroke count instead of the stroke string. */
+function tallyCell(value: unknown): string {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 10 ? '|'.repeat(value) : asCell(value);
+}
+
+/** Model output is untrusted — keep only well-formed rows, coerced to strings. */
+export function normalizeModelRows(rawContent: string): CloudSlipRow[] {
+  const rows = (parseModelJson(rawContent) as { rows?: unknown })?.rows;
   if (!Array.isArray(rows)) return [];
 
   return rows
     .slice(0, MAX_ROWS)
     .filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
-    .map((row) => {
-      const tallyRaw = row.tally;
-      // Some models answer with a stroke count instead of the stroke string.
-      const tally =
-        typeof tallyRaw === 'number' && Number.isInteger(tallyRaw) && tallyRaw >= 0 && tallyRaw <= 10
-          ? '|'.repeat(tallyRaw)
-          : asCell(tallyRaw);
-      return { name: asCell(row.name), match: asCell(row.match), whole: asCell(row.whole), tally };
-    })
+    .map((row) => ({ name: asCell(row.name), match: asCell(row.match), whole: asCell(row.whole), tally: tallyCell(row.tally) }))
     .filter((row) => row.name !== '' || row.whole !== '' || row.tally !== '');
 }
 
@@ -246,20 +370,15 @@ export interface SlipImage {
   mimeType: string;
 }
 
-/** Reads one image (a whole slip, or one strip of a tall slip) with the model. */
-async function readSlipImage(
-  apiKey: string,
-  model: string,
-  image: SlipImage,
-  options: SlipRequestOptions,
-): Promise<CloudSlipRow[]> {
+/** Sends one chat request and returns the model's answer text. */
+async function requestContent(apiKey: string, requestBody: Record<string, unknown>): Promise<string> {
   let response: Response;
   try {
     response = await fetch(TOGETHER_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      body: JSON.stringify(buildRequestBody(model, image.mimeType, image.buffer.toString('base64'), options)),
+      body: JSON.stringify(requestBody),
     });
   } catch (err) {
     const timedOut = (err as Error).name === 'TimeoutError';
@@ -285,7 +404,33 @@ async function readSlipImage(
     console.error(`[slips] Together AI OCR failed: ${body.error.code ?? '?'} ${String(body.error.message).slice(0, 500)}`);
     throw new AppError(failureMessage(Number(body.error.code)), 502, 'CLOUD_OCR_FAILED');
   }
-  return normalizeModelRows(body.choices?.[0]?.message?.content ?? '');
+  return body.choices?.[0]?.message?.content ?? '';
+}
+
+/**
+ * Reads one image (a whole slip, or one strip of a tall slip): the main
+ * reading, plus — in parallel — an independent reading of just the numbers
+ * to catch misread digits. A failed check never fails the scan.
+ */
+async function readSlipImage(
+  apiKey: string,
+  model: string,
+  image: SlipImage,
+  options: SlipRequestOptions,
+): Promise<CloudSlipRow[]> {
+  const base64 = image.buffer.toString('base64');
+  const main = requestContent(apiKey, buildRequestBody(model, image.mimeType, base64, options));
+  const check = doubleCheckEnabled()
+    ? requestContent(apiKey, buildCheckRequestBody(model, image.mimeType, base64, options))
+        .then(normalizeCheckRows)
+        .catch((err) => {
+          console.warn(`[slips] Check reading failed, using the main reading alone: ${(err as Error).message}`);
+          return null;
+        })
+    : Promise.resolve(null);
+
+  const [content, checkRows] = await Promise.all([main, check]);
+  return applyCheckReading(normalizeModelRows(content), checkRows);
 }
 
 /**

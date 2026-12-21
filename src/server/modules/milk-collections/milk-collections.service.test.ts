@@ -22,6 +22,10 @@ const mockRouteStopFarmerCreateMany = vi.fn();
 const mockMilkVehicleShiftLoadFindMany = vi.fn();
 const mockRouteCount = vi.fn();
 const mockMilkCollectionGroupBy = vi.fn();
+const mockMilkCollectionDeleteMany = vi.fn();
+const mockSubmissionFindMany = vi.fn();
+const mockSubmissionUpsert = vi.fn();
+const mockVillageFindUnique = vi.fn();
 
 vi.mock('../../index.js', () => ({
   prisma: {
@@ -37,6 +41,11 @@ vi.mock('../../index.js', () => ({
       findMany: (...args: any[]) => mockMilkCollectionFindMany(...args),
       upsert: (...args: any[]) => mockMilkCollectionUpsert(...args),
       groupBy: (...args: any[]) => mockMilkCollectionGroupBy(...args),
+      deleteMany: (...args: any[]) => mockMilkCollectionDeleteMany(...args),
+    },
+    milkCollectionSubmission: {
+      findMany: (...args: any[]) => mockSubmissionFindMany(...args),
+      upsert: (...args: any[]) => mockSubmissionUpsert(...args),
     },
     villageIndividualCollection: {
       findMany: (...args: any[]) => mockVillageIndividualCollectionFindMany(...args),
@@ -52,6 +61,7 @@ vi.mock('../../index.js', () => ({
     },
     village: {
       findMany: (...args: any[]) => mockVillageFindMany(...args),
+      findUnique: (...args: any[]) => mockVillageFindUnique(...args),
     },
     milkCollectionRouteStop: {
       findMany: (...args: any[]) => mockMilkCollectionRouteStopFindMany(...args),
@@ -71,6 +81,7 @@ import {
   getAgentCollectionDashboard,
   getBillingCollections,
   isCollectionDateLocked,
+  submitMilkCollection,
   getMilkCollectionSummary,
   hindiNameFromSlip,
   saveCollectionRouteStops,
@@ -87,6 +98,7 @@ beforeEach(() => {
   mockVillageIndividualCollectionFindMany.mockResolvedValue([]);
   mockMilkVehicleShiftLoadFindMany.mockResolvedValue([]);
   mockVillageFindMany.mockResolvedValue([]);
+  mockSubmissionFindMany.mockResolvedValue([]);
   mockRouteStopCreate.mockResolvedValue({ id: 'created-stop-1' });
   mockTransaction.mockImplementation(async (callback: any) => {
     const tx = {
@@ -406,13 +418,13 @@ describe('getMilkCollectionSummary — agent scoping', () => {
   });
 });
 
-describe('7-day collection edit window', () => {
-  it('keeps today and the 6 days before it open, and locks anything older', () => {
+describe('3-day collection edit window', () => {
+  it('keeps today and the 2 days before it open, and locks anything older', () => {
     expect(isCollectionDateLocked('2026-06-10', '2026-06-10')).toBe(false);
-    expect(isCollectionDateLocked('2026-06-04', '2026-06-10')).toBe(false);
-    expect(isCollectionDateLocked('2026-06-03', '2026-06-10')).toBe(true);
-    expect(firstOpenCollectionDate('2026-06-10')).toBe('2026-06-04');
-    expect(firstOpenCollectionDate('2026-03-03')).toBe('2026-02-25');
+    expect(isCollectionDateLocked('2026-06-08', '2026-06-10')).toBe(false);
+    expect(isCollectionDateLocked('2026-06-07', '2026-06-10')).toBe(true);
+    expect(firstOpenCollectionDate('2026-06-10')).toBe('2026-06-08');
+    expect(firstOpenCollectionDate('2026-03-01')).toBe('2026-02-27');
   });
 
   const entry = (collectionDate: string) => ({
@@ -435,23 +447,23 @@ describe('7-day collection edit window', () => {
     mockMilkCollectionUpsert.mockResolvedValue({ id: 'collection-1', quantity: new Prisma.Decimal(2) });
   }
 
-  it('refuses an agent saving a day more than 7 days old', async () => {
+  it('refuses an agent saving a day more than 3 days old', async () => {
     arrangeSavableEntry();
     mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
-    await expect(saveMilkCollection(entry('2026-05-28'), 'agent-1')).rejects.toThrow(/locked/);
+    await expect(saveMilkCollection(entry('2026-06-01'), 'agent-1')).rejects.toThrow(/locked/);
     expect(mockMilkCollectionUpsert).not.toHaveBeenCalled();
   });
 
   it('refuses billing staff too', async () => {
     arrangeSavableEntry();
     mockUserFindUnique.mockResolvedValue({ role: 'billing_staff' });
-    await expect(saveMilkCollection(entry('2026-05-28'), 'billing-1')).rejects.toThrow(/locked/);
+    await expect(saveMilkCollection(entry('2026-06-01'), 'billing-1')).rejects.toThrow(/locked/);
   });
 
-  it('lets an agent go back up to 6 days', async () => {
+  it('lets an agent go back up to 2 days', async () => {
     arrangeSavableEntry();
     mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
-    await expect(saveMilkCollection(entry('2026-05-29'), 'agent-1')).resolves.toMatchObject({ id: 'collection-1' });
+    await expect(saveMilkCollection(entry('2026-06-02'), 'agent-1')).resolves.toMatchObject({ id: 'collection-1' });
   });
 
   it('lets an admin correct a locked day', async () => {
@@ -464,6 +476,28 @@ describe('7-day collection edit window', () => {
     arrangeSavableEntry();
     mockUserFindUnique.mockResolvedValue({ role: 'super_admin' });
     await expect(saveMilkCollection(entry('2026-06-05'), 'admin-1')).rejects.toThrow(/future/);
+  });
+
+  it('clears an entry when 0 is saved', async () => {
+    arrangeSavableEntry();
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    mockMilkCollectionDeleteMany.mockResolvedValue({ count: 1 });
+    await expect(saveMilkCollection({ ...entry('2026-06-04'), quantity: 0 }, 'agent-1')).resolves.toEqual({
+      cleared: true,
+      farmerId: 'farmer-1',
+      removed: 1,
+    });
+    expect(mockMilkCollectionDeleteMany).toHaveBeenCalledWith({
+      where: { farmerId: 'farmer-1', collectionDate: new Date('2026-06-04'), deliverySession: 'morning' },
+    });
+    expect(mockMilkCollectionUpsert).not.toHaveBeenCalled();
+  });
+
+  it('cannot clear a locked day either', async () => {
+    arrangeSavableEntry();
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    await expect(saveMilkCollection({ ...entry('2026-05-30'), quantity: 0 }, 'agent-1')).rejects.toThrow(/locked/);
+    expect(mockMilkCollectionDeleteMany).not.toHaveBeenCalled();
   });
 
   it('uses the India date, not UTC, to decide what today is', async () => {
@@ -516,7 +550,7 @@ describe('getBillingCollections', () => {
       expect.objectContaining({ farmerName: 'Shyam', days: 1, totalQuantity: 5.5 }),
     ]);
     expect(result.totals).toEqual({ totalQuantity: 12.75, farmerCount: 2, dayCount: 2, openDayCount: 1 });
-    expect(result.firstOpenDate).toBe('2026-05-29');
+    expect(result.firstOpenDate).toBe('2026-06-02');
   });
 
   it('exports totals only, with no morning or evening columns', async () => {
@@ -530,5 +564,55 @@ describe('getBillingCollections', () => {
     expect(Object.keys(daily[0])).toEqual(['Date', 'Village', 'Farmer', 'Farmer (Hindi)', 'Total litres', 'Status']);
     expect(daily[0]).toMatchObject({ Date: '2026-05-20', Status: 'Locked' });
     expect(daily).toHaveLength(4);
+  });
+});
+
+describe('submitMilkCollection', () => {
+  const input = { villageId: 'village-1', collectionDate: '2026-06-03', deliverySession: 'evening' as const };
+
+  beforeEach(() => {
+    mockMilkCollectionRouteStopFindMany.mockResolvedValue([{ villageId: 'village-1', deliverySession: 'evening' }]);
+    mockVillageFindUnique.mockResolvedValue({ id: 'village-1', isActive: true });
+    mockSubmissionUpsert.mockImplementation(async (args: any) => ({
+      ...args.create,
+      submitter: { name: 'Ravi' },
+    }));
+  });
+
+  it("marks the agent's village shift as submitted and says until when it can still be corrected", async () => {
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    const result = await submitMilkCollection(input, 'agent-1');
+
+    expect(mockSubmissionUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          villageId_collectionDate_deliverySession: {
+            villageId: 'village-1',
+            collectionDate: new Date('2026-06-03'),
+            deliverySession: 'evening',
+          },
+        },
+      }),
+    );
+    expect(result).toMatchObject({
+      villageId: 'village-1',
+      collectionDate: '2026-06-03',
+      deliverySession: 'evening',
+      submittedBy: 'Ravi',
+      editableUntil: '2026-06-05',
+    });
+  });
+
+  it('refuses a locked day', async () => {
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    await expect(submitMilkCollection({ ...input, collectionDate: '2026-06-01' }, 'agent-1')).rejects.toThrow(/locked/);
+    expect(mockSubmissionUpsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses a village the agent isn't assigned to", async () => {
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    mockMilkCollectionRouteStopFindMany.mockResolvedValue([]);
+    await expect(submitMilkCollection(input, 'agent-1')).rejects.toThrow();
+    expect(mockSubmissionUpsert).not.toHaveBeenCalled();
   });
 });

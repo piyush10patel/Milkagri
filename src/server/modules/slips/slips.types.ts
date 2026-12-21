@@ -11,6 +11,13 @@ export interface CloudSlipRow {
   whole: string;
   /** One "|" per quarter-litre tally stroke. */
   tally: string;
+  /**
+   * Set only when a second, independent reading of the quantity column
+   * disagreed with this row: what that reading saw. The row needs a person
+   * to look at the slip.
+   */
+  checkWhole?: string;
+  checkTally?: string;
 }
 
 export interface CloudSlipResult {

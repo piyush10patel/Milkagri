@@ -137,6 +137,7 @@ export async function scanSlipToEntries(
         rawTally: row.tally,
         source: 'cloud',
         confidence: null,
+        ...(row.checkWhole !== undefined ? { checkWhole: row.checkWhole, checkTally: row.checkTally ?? '' } : {}),
       },
       ocr_whole: parsed.whole,
       ocr_tally_raw: row.tally,
@@ -148,10 +149,12 @@ export async function scanSlipToEntries(
       verified_whole: parsed.whole,
       verified_tally_count: safeTallyCount,
       verified_total: parsed.total,
-      flags: [...parsed.flags, ...digits.flags],
+      flags: [...parsed.flags, ...digits.flags, ...(row.checkWhole !== undefined ? (['second_reading_differs'] as const) : [])],
       // A row with no milk (blank or 0, no tally) has nothing to record —
       // start it as skipped rather than leaving it to block the slip.
-      reviewState: isNoMilkRow(parsed.total, parsed.flags.length + digits.flags.length) ? 'rejected' : 'pending',
+      reviewState: isNoMilkRow(parsed.total, parsed.flags.length + digits.flags.length + (row.checkWhole !== undefined ? 1 : 0))
+        ? 'rejected'
+        : 'pending',
       was_edited: false,
       verifiedAt: null,
       verifiedBy: null,

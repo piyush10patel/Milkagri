@@ -68,6 +68,9 @@ export interface SlipEntry {
     rawTally: string;
     source: 'offline' | 'cloud';
     confidence: number | null;
+    /** What a second, independent reading of the numbers saw, when it disagreed. */
+    checkWhole?: string;
+    checkTally?: string;
   };
 
   // Deterministic parse of the raw OCR output (pure code, not AI).
@@ -108,7 +111,8 @@ export type AnomalyFlag =
   | 'unmatched_farmer'
   | 'duplicate_farmer_in_batch'
   | 'slip_total_mismatch'
-  | 'english_digits_on_hindi_slip';
+  | 'english_digits_on_hindi_slip'
+  | 'second_reading_differs';
 
 /** Which digits a slip's quantities are written in. */
 export type SlipNumerals = 'hindi' | 'english';
@@ -130,6 +134,9 @@ export interface CloudSlipRow {
   match: string;
   whole: string;
   tally: string;
+  /** Set when a second reading of the numbers disagreed: what it saw. */
+  checkWhole?: string;
+  checkTally?: string;
 }
 
 export interface CloudSlipResult {

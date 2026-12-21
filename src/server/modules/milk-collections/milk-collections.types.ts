@@ -89,7 +89,8 @@ export const saveMilkCollectionSchema = z.object({
   farmerId: z.string().uuid('Invalid farmer ID'),
   collectionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Collection date must be YYYY-MM-DD'),
   deliverySession: z.enum(['morning', 'evening']),
-  quantity: z.number().positive('Quantity must be positive'),
+  // 0 clears the farmer's entry for that shift.
+  quantity: z.number().nonnegative('Quantity cannot be negative').max(10_000, 'Quantity is too large'),
   notes: z.string().trim().max(2000, 'Notes are too long').optional().or(z.literal('')),
   // The name as written on a scanned slip; saved as the farmer's Hindi name
   // if they have none yet.
@@ -160,3 +161,10 @@ export const billingCollectionsQuerySchema = z
   });
 
 export type BillingCollectionsQuery = z.infer<typeof billingCollectionsQuerySchema>;
+
+export const submitMilkCollectionSchema = z.object({
+  villageId: z.string().uuid('Invalid village ID'),
+  collectionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Collection date must be YYYY-MM-DD'),
+  deliverySession: z.enum(['morning', 'evening']),
+});
+export type SubmitMilkCollectionInput = z.infer<typeof submitMilkCollectionSchema>;

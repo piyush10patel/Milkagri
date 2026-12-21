@@ -9,6 +9,7 @@ import type {
   CreateVillageInput,
   SaveCollectionRouteStopsInput,
   SaveMilkCollectionInput,
+  SubmitMilkCollectionInput,
   SaveMilkVehicleLoadInput,
   SaveMilkVehicleShiftLoadInput,
   SaveVillageIndividualCollectionInput,
@@ -902,8 +903,8 @@ export async function deleteFarmer(id: string) {
   return { id, mode: 'deleted' as const };
 }
 
-/** Field staff can enter or change today and the previous days in this window. */
-export const EDIT_WINDOW_DAYS = 7;
+/** Field staff can enter or change today and the previous days in this window (a rolling 3 days). */
+export const EDIT_WINDOW_DAYS = 3;
 /** Roles that may still correct a locked day. */
 const LOCK_EXEMPT_ROLES = new Set(['admin', 'super_admin']);
 
@@ -963,6 +964,15 @@ export async function saveMilkCollection(input: SaveMilkCollectionInput, userId:
   if (!farmer.isActive) throw new ValidationError('Cannot record collection for an inactive farmer');
 
   const collectionDate = new Date(input.collectionDate);
+
+  // Saving 0 clears the farmer's entry for that shift — how an agent removes
+  // a number typed by mistake (agents can't use the admin delete).
+  if (input.quantity === 0) {
+    const { count } = await prisma.milkCollection.deleteMany({
+      where: { farmerId: input.farmerId, collectionDate, deliverySession: input.deliverySession },
+    });
+    return { cleared: true as const, farmerId: input.farmerId, removed: count };
+  }
 
   const learnedHindiName = !farmer.nameHi ? hindiNameFromSlip(input.slipName) : null;
   if (learnedHindiName) {
@@ -1391,6 +1401,10 @@ export async function getMilkCollectionSummary(date: string, agentUserId?: strin
         })
       : Promise.resolve(null),
   ]);
+  const submissions = await prisma.milkCollectionSubmission.findMany({
+    where: { collectionDate: targetDate },
+    include: { submitter: { select: { id: true, name: true } } },
+  });
 
   const allowedVillageIds = assignedStops ? new Set(assignedStops.map((s) => s.villageId)) : null;
   const inScope = (villageId: string) => !allowedVillageIds || allowedVillageIds.has(villageId);
@@ -1514,6 +1528,15 @@ export async function getMilkCollectionSummary(date: string, agentUserId?: strin
       days: EDIT_WINDOW_DAYS,
       locked: isCollectionDateLocked(date, today),
     },
+    // Which village shifts the agent has marked as done for this day.
+    submissions: submissions
+      .filter((s) => inScope(s.villageId))
+      .map((s) => ({
+        villageId: s.villageId,
+        deliverySession: s.deliverySession,
+        submittedAt: s.submittedAt.toISOString(),
+        submittedBy: s.submitter?.name ?? null,
+      })),
     shiftTotals: {
       morning: Number(shiftTotals.morning.toFixed(3)),
       evening: Number(shiftTotals.evening.toFixed(3)),
@@ -1825,4 +1848,48 @@ export function billingCsvRows(
   }));
   rows.push({ Date: 'TOTAL', Village: '', Farmer: '', 'Farmer (Hindi)': '', 'Total litres': result.totals.totalQuantity, Status: '' });
   return rows;
+}
+
+/**
+ * The agent marks one village's shift as done for the day. Entries stay
+ * editable afterwards while the day is inside the edit window; submitting
+ * again just updates the time.
+ */
+export async function submitMilkCollection(input: SubmitMilkCollectionInput, userId: string) {
+  await assertCollectionDateEditable(userId, input.collectionDate);
+  await assertAgentCanRecordVillageCollection(userId, input.villageId, input.deliverySession);
+
+  const village = await prisma.village.findUnique({ where: { id: input.villageId }, select: { id: true, isActive: true } });
+  if (!village) throw new NotFoundError('Village not found');
+  if (!village.isActive) throw new ValidationError('Cannot submit collection for an inactive village');
+
+  const collectionDate = new Date(input.collectionDate);
+  const submittedAt = new Date();
+  const saved = await prisma.milkCollectionSubmission.upsert({
+    where: {
+      villageId_collectionDate_deliverySession: {
+        villageId: input.villageId,
+        collectionDate,
+        deliverySession: input.deliverySession,
+      },
+    },
+    update: { submittedBy: userId, submittedAt },
+    create: {
+      villageId: input.villageId,
+      collectionDate,
+      deliverySession: input.deliverySession,
+      submittedBy: userId,
+      submittedAt,
+    },
+    include: { submitter: { select: { name: true } } },
+  });
+
+  return {
+    villageId: saved.villageId,
+    collectionDate: input.collectionDate,
+    deliverySession: saved.deliverySession,
+    submittedAt: saved.submittedAt.toISOString(),
+    submittedBy: saved.submitter?.name ?? null,
+    editableUntil: addDays(input.collectionDate, EDIT_WINDOW_DAYS - 1),
+  };
 }

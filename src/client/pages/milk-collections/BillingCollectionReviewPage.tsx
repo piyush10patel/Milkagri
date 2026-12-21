@@ -64,8 +64,8 @@ function litres(value: number): string {
 /**
  * Billing staff's view of milk collected from farmers. Each farmer's morning
  * and evening milk is shown as one combined figure per day, and the same
- * combined totals are what the CSV exports contain. Days within the last
- * 7 are still editable by agents, so they're flagged as open.
+ * combined totals are what the CSV exports contain. Days still inside the
+ * agents' 3-day edit window are flagged as open.
  */
 export default function BillingCollectionReviewPage() {
   const now = new Date();
@@ -114,7 +114,7 @@ export default function BillingCollectionReviewPage() {
       <div>
         <h1 className="text-xl font-semibold text-gray-900">Milk Collection Billing</h1>
         <p className="text-sm text-gray-500">
-          Review milk collected from farmers. Morning and evening are added together. Agents can change the last 7 days; older days are locked.
+          Review milk collected from farmers. Morning and evening are added together. Agents can change today and the 2 days before; older days are locked.
         </p>
       </div>
 

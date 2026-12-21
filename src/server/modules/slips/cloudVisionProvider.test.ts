@@ -1,34 +1,57 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { analyzeSlipImages, buildImageNote, buildRequestBody, buildPrompt, failureMessage, normalizeModelRows, sanitizeFarmerNames } from './cloudVisionProvider.js';
+import {
+  analyzeSlipImages,
+  applyCheckReading,
+  buildCheckPrompt,
+  buildCheckRequestBody,
+  buildImageNote,
+  buildRequestBody,
+  buildPrompt,
+  digitValue,
+  failureMessage,
+  normalizeCheckRows,
+  normalizeModelRows,
+  sanitizeFarmerNames,
+} from './cloudVisionProvider.js';
 
 describe('buildRequestBody', () => {
   afterEach(() => {
     delete process.env.TOGETHER_REASONING;
   });
 
-  it('constrains output to the slip row schema with reasoning off by default', () => {
+  type Body = { messages: Array<{ role: string; content: string | Array<{ type: string; text?: string; image_url?: { url: string } }> }> };
+
+  it('constrains output to the slip row schema and lets the model think by default', () => {
     const body = buildRequestBody('Qwen/Qwen3.5-9B', 'image/jpeg', 'AAAA');
     expect(body).toMatchObject({
       model: 'Qwen/Qwen3.5-9B',
       temperature: 0,
-      reasoning: { enabled: false },
       response_format: { type: 'json_schema', json_schema: { name: 'slip_rows' } },
     });
+    expect(body).not.toHaveProperty('reasoning');
     const schema = (body.response_format as { json_schema: { schema: { required: string[] } } }).json_schema.schema;
     expect(schema.required).toEqual(['rows']);
   });
 
-  it('sends the image as a base64 data URL', () => {
-    const body = buildRequestBody('Qwen/Qwen3.5-9B', 'image/png', 'AAAA') as {
-      messages: Array<{ role: string; content: string | Array<{ type: string; image_url?: { url: string } }> }>;
-    };
-    expect(body.messages[0].role).toBe('system');
-    expect((body.messages[1].content as Array<{ image_url?: { url: string } }>)[1].image_url?.url).toBe('data:image/png;base64,AAAA');
+  it('turns thinking off only when TOGETHER_REASONING is "off"', () => {
+    process.env.TOGETHER_REASONING = 'off';
+    expect(buildRequestBody('moonshotai/Kimi-K3', 'image/png', 'AAAA')).toMatchObject({ reasoning: { enabled: false } });
   });
 
-  it('leaves reasoning to the model when TOGETHER_REASONING is "default"', () => {
-    process.env.TOGETHER_REASONING = 'default';
-    expect(buildRequestBody('moonshotai/Kimi-K3', 'image/png', 'AAAA')).not.toHaveProperty('reasoning');
+  it('sends the Hindi digit key before the slip image on Hindi slips', () => {
+    const body = buildRequestBody('Qwen/Qwen3.5-9B', 'image/jpeg', 'AAAA', { numerals: 'hindi' }) as Body;
+    const content = body.messages[1].content as Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    expect(body.messages[0].role).toBe('system');
+    expect(content[0].text).toMatch(/Image 1 is a printed reference key of the Hindi digits/);
+    expect(content[1].image_url?.url).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+    expect(content[2].image_url?.url).toBe('data:image/jpeg;base64,AAAA');
+  });
+
+  it('sends only the slip image on English-digit slips', () => {
+    const body = buildRequestBody('Qwen/Qwen3.5-9B', 'image/png', 'AAAA', { numerals: 'english' }) as Body;
+    const content = body.messages[1].content as Array<{ image_url?: { url: string } }>;
+    expect(content).toHaveLength(2);
+    expect(content[1].image_url?.url).toBe('data:image/png;base64,AAAA');
   });
 });
 
@@ -157,6 +180,7 @@ describe('buildPrompt', () => {
 
 describe('analyzeSlipImages', () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     delete process.env.TOGETHER_API_KEY;
   });
@@ -182,9 +206,101 @@ describe('analyzeSlipImages', () => {
     expect(notes.some((n) => n.includes('part 1 of 2'))).toBe(true);
   });
 
+  it('flags a row when the second reading of the numbers disagrees', async () => {
+    process.env.TOGETHER_API_KEY = 'test-key';
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body);
+      const isCheck = body.response_format.json_schema.name === 'slip_quantities';
+      const rows = isCheck ? [{ whole: '७', tally: '' }] : [{ name: 'रामलाल', match: 'Ramlal', whole: '८', tally: '' }];
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ rows }) } }] }), { status: 200 });
+    }));
+
+    const result = await analyzeSlipImages([{ buffer: Buffer.from('x'), mimeType: 'image/jpeg' }], { numerals: 'hindi' });
+    expect(result.rows).toEqual([{ name: 'रामलाल', match: 'Ramlal', whole: '८', tally: '', checkWhole: '७', checkTally: '' }]);
+  });
+
+  it('still returns the main reading when the check reading fails', async () => {
+    process.env.TOGETHER_API_KEY = 'test-key';
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body);
+      if (body.response_format.json_schema.name === 'slip_quantities') return new Response('busy', { status: 503 });
+      const rows = [{ name: 'Ram', match: '', whole: '५', tally: '' }];
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ rows }) } }] }), { status: 200 });
+    }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await analyzeSlipImages([{ buffer: Buffer.from('x'), mimeType: 'image/jpeg' }], { numerals: 'hindi' });
+    expect(result.rows).toEqual([{ name: 'Ram', match: '', whole: '५', tally: '' }]);
+  });
+
+  it('skips the second reading when SLIP_DOUBLE_CHECK is "off"', async () => {
+    process.env.TOGETHER_API_KEY = 'test-key';
+    process.env.SLIP_DOUBLE_CHECK = 'off';
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"rows":[]}' } }] }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await analyzeSlipImages([{ buffer: Buffer.from('x'), mimeType: 'image/jpeg' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    delete process.env.SLIP_DOUBLE_CHECK;
+  });
+
   it('rejects too many strips', async () => {
     process.env.TOGETHER_API_KEY = 'test-key';
     const image = { buffer: Buffer.from('x'), mimeType: 'image/jpeg' };
     await expect(analyzeSlipImages(Array(7).fill(image))).rejects.toThrow(/between 1 and 6/);
+  });
+});
+
+describe('second reading of the numbers', () => {
+  it('asks only for the quantity columns, with the digit key, in its own schema', () => {
+    const body = buildCheckRequestBody('m', 'image/jpeg', 'AAAA', { numerals: 'hindi' }) as {
+      response_format: { json_schema: { name: string } };
+      messages: Array<{ content: unknown }>;
+    };
+    expect(body.response_format.json_schema.name).toBe('slip_quantities');
+    expect(body.messages[0].content).toBe(buildCheckPrompt('hindi'));
+    expect(buildCheckPrompt('hindi')).toContain('read ONLY the quantity columns');
+    expect(buildCheckPrompt('hindi')).toContain('The English-8 shape is ४ (4)');
+    expect((body.messages[1].content as unknown[]).length).toBe(3);
+  });
+
+  it('compares readings by value, so ४ and 4 agree but ४ and ८ do not', () => {
+    expect(digitValue('४')).toBe('4');
+    expect(digitValue(' १२ ')).toBe('12');
+    expect(digitValue('०५')).toBe('5');
+    expect(digitValue('४')).not.toBe(digitValue('८'));
+  });
+
+  it('keeps blank rows so the check lines up with the main reading', () => {
+    expect(normalizeCheckRows('{"rows":[{"whole":"४","tally":"|"},{"whole":"","tally":""},{"whole":"७","tally":2}]}')).toEqual([
+      { whole: '४', tally: '|' },
+      { whole: '', tally: '' },
+      { whole: '७', tally: '||' },
+    ]);
+    expect(normalizeCheckRows('not json')).toBeNull();
+  });
+
+  const main = [
+    { name: 'A', match: '', whole: '४', tally: '|' },
+    { name: 'B', match: '', whole: '८', tally: '' },
+    { name: 'C', match: '', whole: '२', tally: '||' },
+  ];
+
+  it('marks only the rows where the two readings disagree', () => {
+    const rows = applyCheckReading(main, [
+      { whole: '4', tally: '|' }, // same value, written in English digits
+      { whole: '७', tally: '' }, // ८ vs ७ — the reported confusion
+      { whole: '२', tally: '|' }, // tally differs
+    ]);
+    expect(rows[0]).not.toHaveProperty('checkWhole');
+    expect(rows[1]).toMatchObject({ whole: '८', checkWhole: '७', checkTally: '' });
+    expect(rows[2]).toMatchObject({ checkWhole: '२', checkTally: '|' });
+  });
+
+  it('leaves the main reading alone when the readings found different row counts', () => {
+    expect(applyCheckReading(main, [{ whole: '७', tally: '' }])).toEqual(main);
+    expect(applyCheckReading(main, null)).toEqual(main);
   });
 });

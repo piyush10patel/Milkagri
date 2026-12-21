@@ -12,6 +12,7 @@ import {
   collectionRouteStopsQuerySchema,
   milkCollectionDateQuerySchema,
   saveMilkCollectionSchema,
+  submitMilkCollectionSchema,
   saveCollectionRouteStopsSchema,
   assignCollectionRouteAgentsSchema,
   agentCollectionDashboardQuerySchema,
@@ -55,6 +56,7 @@ router.post('/farmers', authorize('milk_collection'), csrfProtection, validate({
 router.put('/farmers/:id', authorize('milk_collection'), csrfProtection, validate({ params: uuidParamSchema, body: updateFarmerSchema }), controller.updateFarmer);
 router.delete('/farmers/:id', authorize('milk_collection'), csrfProtection, validate({ params: uuidParamSchema }), controller.removeFarmer);
 router.post('/', authorizeRoleOrPermission('delivery_agent', 'milk_collection'), csrfProtection, validate({ body: saveMilkCollectionSchema }), controller.saveEntry);
+router.post('/submissions', authorizeRoleOrPermission('delivery_agent', 'milk_collection'), csrfProtection, validate({ body: submitMilkCollectionSchema }), controller.submitShift);
 router.post('/individual-records', authorize('milk_collection'), csrfProtection, validate({ body: saveVillageIndividualCollectionSchema }), controller.saveIndividualRecord);
 router.delete('/individual-records/:id', authorize('milk_collection'), csrfProtection, validate({ params: uuidParamSchema }), controller.removeIndividualRecord);
 router.post('/vehicle-loads', authorize('milk_collection'), csrfProtection, validate({ body: saveMilkVehicleLoadSchema }), controller.saveVehicleLoad);

@@ -18,7 +18,15 @@ const FLAG_LABELS: Record<AnomalyFlag, string> = {
   duplicate_farmer_in_batch: 'Duplicate farmer on this slip',
   slip_total_mismatch: "Doesn't match slip total",
   english_digits_on_hindi_slip: 'Check the number — AI read English digits',
+  second_reading_differs: 'Two readings disagree — check the slip',
 };
+
+/** Tally strokes in a reading ("|", the Hindi danda "।", or "॥" for two). */
+function strokeCount(tally: string): number {
+  let count = 0;
+  for (const ch of tally) count += ch === '॥' ? 2 : ch === '|' || ch === '।' ? 1 : 0;
+  return count;
+}
 
 interface SlipEntryRowProps {
   entry: SlipEntry;
@@ -174,6 +182,26 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
               </p>
             </div>
           </div>
+
+          {entry.raw_ocr.checkWhole !== undefined && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md bg-warning-50 px-2 py-1.5 text-xs text-warning-800">
+              <span>
+                First reading <span lang="hi" className="font-mono font-semibold">{entry.raw_ocr.rawWhole || '—'} {entry.raw_ocr.rawTally}</span>
+                {' · '}second reading <span lang="hi" className="font-mono font-semibold">{entry.raw_ocr.checkWhole || '—'} {entry.raw_ocr.checkTally}</span>
+                . Look at the slip and keep the right one.
+              </span>
+              <button
+                type="button"
+                className="font-medium text-primary-700 underline"
+                onClick={() => {
+                  commitWhole(entry.raw_ocr.checkWhole ?? '');
+                  commitTally(Math.min(3, strokeCount(entry.raw_ocr.checkTally ?? '')) as QuarterTally);
+                }}
+              >
+                Use second reading
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

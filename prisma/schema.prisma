@@ -47,6 +47,7 @@ model User {
   inwardStocks                 InwardStock[]                 @relation("InwardStockRecorder")
   wastages                     Wastage[]                     @relation("WastageRecorder")
   milkCollections              MilkCollection[]              @relation("MilkCollectionRecorder")
+  milkCollectionSubmissions    MilkCollectionSubmission[]    @relation("MilkCollectionSubmitter")
   villageIndividualCollections VillageIndividualCollection[] @relation("VillageIndividualCollectionRecorder")
   milkVehicleLoads             MilkVehicleLoad[]             @relation("MilkVehicleLoadRecorder")
   milkVehicleShiftLoads        MilkVehicleShiftLoad[]        @relation("MilkVehicleShiftLoadRecorder")
@@ -543,6 +544,7 @@ model Village {
   stops                 VillageCollectionStop[]
   milkCollections       MilkCollection[]
   individualCollections VillageIndividualCollection[]
+  collectionSubmissions MilkCollectionSubmission[]
   vehicleLoads          MilkVehicleLoad[]
   collectionRouteStops  MilkCollectionRouteStop[]
 
@@ -620,6 +622,24 @@ model MilkCollection {
   @@unique([farmerId, collectionDate, deliverySession], map: "uq_milk_collection_farmer_date_session")
   @@index([collectionDate, deliverySession], map: "idx_milk_collection_date_session")
   @@map("milk_collections")
+}
+
+/// A collection agent's "done" for one village's shift on one day. Entries
+/// can still be corrected afterwards while the day is inside the edit window.
+model MilkCollectionSubmission {
+  id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  villageId       String          @map("village_id") @db.Uuid
+  collectionDate  DateTime        @map("collection_date") @db.Date
+  deliverySession DeliverySession @map("delivery_session")
+  submittedBy     String          @map("submitted_by") @db.Uuid
+  submittedAt     DateTime        @default(now()) @map("submitted_at") @db.Timestamptz
+
+  village   Village @relation(fields: [villageId], references: [id], onDelete: Cascade)
+  submitter User    @relation("MilkCollectionSubmitter", fields: [submittedBy], references: [id])
+
+  @@unique([villageId, collectionDate, deliverySession], map: "uq_milk_collection_submission")
+  @@index([collectionDate], map: "idx_milk_collection_submission_date")
+  @@map("milk_collection_submissions")
 }
 
 model VillageIndividualCollection {

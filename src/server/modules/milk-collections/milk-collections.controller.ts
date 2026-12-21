@@ -188,6 +188,14 @@ export async function saveEntry(req: Request, res: Response, next: NextFunction)
   }
 }
 
+export async function submitShift(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await service.submitMilkCollection(req.body, sessionUserId(req)));
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function saveIndividualRecord(req: Request, res: Response, next: NextFunction) {
   try {
     const entry = await service.saveVillageIndividualCollection(req.body, sessionUserId(req));
