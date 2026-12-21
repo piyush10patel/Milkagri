@@ -36,6 +36,7 @@ interface UserItem {
   name: string;
   email: string;
   role: string;
+  agentRoles?: string[];
   isActive: boolean;
 }
 
@@ -102,16 +103,15 @@ export default function AgentRemittancePage() {
     queryFn: () => api.get<RemittanceListResponse>(`/api/agent-remittances?${listParams}`),
   });
 
-  // Fetch delivery agents for dropdowns
+  // Remittances come from pickup agents (they hand collected money to admin)
   const { data: agentsData } = useQuery({
     queryKey: ['delivery-agents'],
     queryFn: () => api.get<UserListResponse>('/api/users?limit=100'),
   });
 
-  // Filter to only delivery_agent role users
   const agents = useMemo(() => {
     return (agentsData?.data ?? [])
-      .filter((u) => u.role === 'delivery_agent' && u.isActive)
+      .filter((u) => u.role === 'delivery_agent' && u.isActive && u.agentRoles?.includes('pickup'))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [agentsData]);
 
@@ -176,7 +176,7 @@ export default function AgentRemittancePage() {
         <h2 className="text-sm font-semibold text-gray-900 mb-3">Record Remittance</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <div>
-            <label htmlFor="remit-agent" className="block text-xs text-gray-500 mb-1">Delivery Agent</label>
+            <label htmlFor="remit-agent" className="block text-xs text-gray-500 mb-1">Pickup Agent</label>
             <select
               id="remit-agent"
               value={formAgentId}

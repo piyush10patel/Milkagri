@@ -357,7 +357,7 @@ describe('assignAgents', () => {
       .mockResolvedValueOnce({ id: 'r1' })
       .mockResolvedValueOnce({ id: 'r1', routeCustomers: [], routeAgents: [] });
 
-    mockUserFindMany.mockResolvedValue([{ id: 'u1', role: 'delivery_agent' }]);
+    mockUserFindMany.mockResolvedValue([{ id: 'u1', name: 'Ravi', role: 'delivery_agent', agentRoles: ['delivery'] }]);
     mockRouteAgentDeleteMany.mockResolvedValue({ count: 0 });
     mockRouteAgentCreateMany.mockResolvedValue({ count: 1 });
 
@@ -372,6 +372,24 @@ describe('assignAgents', () => {
     await expect(
       routesService.assignAgents('r1', { agentIds: ['u1'] }),
     ).rejects.toThrow('Only delivery agents can be assigned to routes');
+  });
+
+  it('rejects an agent without the Delivery role on a delivery route', async () => {
+    mockRouteFindUnique.mockResolvedValue({ id: 'r1', routeType: 'delivery' });
+    mockUserFindMany.mockResolvedValue([{ id: 'u1', name: 'Ravi', role: 'delivery_agent', agentRoles: ['pickup'] }]);
+
+    await expect(routesService.assignAgents('r1', { agentIds: ['u1'] })).rejects.toThrow(
+      'Ravi does not have the Delivery role',
+    );
+  });
+
+  it('requires the Milk collection role on a collection route', async () => {
+    mockRouteFindUnique.mockResolvedValue({ id: 'r1', routeType: 'collection' });
+    mockUserFindMany.mockResolvedValue([{ id: 'u1', name: 'Ravi', role: 'delivery_agent', agentRoles: ['delivery'] }]);
+
+    await expect(routesService.assignAgents('r1', { agentIds: ['u1'] })).rejects.toThrow(
+      'Ravi does not have the Milk collection role',
+    );
   });
 
   it('throws when agent not found', async () => {

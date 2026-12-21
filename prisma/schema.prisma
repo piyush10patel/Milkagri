@@ -17,6 +17,8 @@ model User {
   passwordHash        String    @map("password_hash") @db.VarChar(255)
   name                String    @db.VarChar(255)
   role                UserRole
+  // Field jobs a delivery_agent account does; any combination. Ignored for other roles.
+  agentRoles          AgentRole[] @default([]) @map("agent_roles")
   isDemo              Boolean   @default(false) @map("is_demo")
   isActive            Boolean   @default(true) @map("is_active")
   failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
@@ -63,6 +65,12 @@ enum UserRole {
   delivery_agent
   billing_staff
   read_only
+}
+
+enum AgentRole {
+  delivery
+  collection
+  pickup
 }
 
 model Customer {

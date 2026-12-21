@@ -1,23 +1,15 @@
 import { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { api, type ApiError } from '@/lib/api';
 
-export interface AgentAssignments {
-  hasDeliveryAssignment: boolean;
-  hasCollectionAssignment: boolean;
-  hasPickupAssignment: boolean;
-}
-
 export interface User {
   id: string;
   email: string;
   name: string;
   role: 'super_admin' | 'admin' | 'delivery_agent' | 'billing_staff' | 'read_only';
   isDemo?: boolean;
-  // Only populated for delivery_agent — which milk-collection/delivery
-  // routes this specific agent is actually assigned to, so nav/pages can
-  // show only what's relevant to them instead of everything uniformly.
-  // null for every other role (irrelevant there).
-  assignments?: AgentAssignments | null;
+  // Field jobs for a delivery_agent (any of delivery / collection / pickup),
+  // set by an admin. null for every other role.
+  agentRoles?: Array<'delivery' | 'collection' | 'pickup'> | null;
 }
 
 export interface AuthState {

@@ -6,7 +6,7 @@ import { api, type ApiError } from '@/lib/api';
 const ROLES = [
   { value: 'super_admin', label: 'Super Admin' },
   { value: 'admin', label: 'Admin' },
-  { value: 'delivery_agent', label: 'Delivery Agent' },
+  { value: 'delivery_agent', label: 'Field Agent' },
   { value: 'billing_staff', label: 'Billing Staff' },
   { value: 'read_only', label: 'Read Only' },
 ];
@@ -86,6 +86,11 @@ export default function UserFormPage() {
           <select id="urole" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className={fieldClass('role')}>
             {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
           </select>
+          {form.role === 'delivery_agent' && (
+            <p className="mt-1 text-xs text-gray-500">
+              After saving, give them their job roles (delivery, milk collection, pickup) on the Agents Management page.
+            </p>
+          )}
         </div>
 
         <div className="flex justify-end gap-2 pt-2">

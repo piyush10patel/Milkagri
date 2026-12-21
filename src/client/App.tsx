@@ -2,7 +2,7 @@ import React, { Suspense } from 'react';
 import { useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthContext, useAuthProvider, useAuth } from '@/hooks/useAuth';
-import { hasAgentAssignment, type AgentAssignmentType } from '@/lib/accessControl';
+import { hasAgentRole, type AgentRole } from '@/lib/accessControl';
 import Layout from '@/components/Layout';
 import { ToastProvider } from '@/components/ui/toast';
 const LoginPage = React.lazy(() => import('@/pages/LoginPage'));
@@ -83,15 +83,15 @@ function RequireRole({ role, children }: { role: string; children: React.ReactEl
 
 /**
  * Only enforced for delivery_agent accounts — every other role reaches
- * this page via its own permission grant and isn't scoped by a personal
- * route assignment. Without this, a delivery-only agent could still
+ * this page via its own permission grant and has no field job roles.
+ * Without this, a delivery-only agent could still
  * deep-link straight to a collection-only page (or vice versa) even
  * though the matching nav item is hidden for them (see Layout.tsx).
  */
-function RequireAgentAssignment({ type, children }: { type: AgentAssignmentType; children: React.ReactElement }) {
+function RequireAgentRole({ type, children }: { type: AgentRole; children: React.ReactElement }) {
   const { user } = useAuth();
   if (user?.role !== 'delivery_agent') return children;
-  if (!hasAgentAssignment(user, type)) return <Navigate to="/" replace />;
+  if (!hasAgentRole(user, type)) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -150,13 +150,13 @@ export default function App() {
           <Route path="subscriptions/:id/edit" element={<SubscriptionFormPage />} />
           <Route path="orders" element={<DailyOperationsPage />} />
           <Route path="orders/summary" element={<OrderMilkSummaryPage />} />
-          <Route path="milk-collections" element={<RequireAgentAssignment type="collection"><MilkCollectionsLanding /></RequireAgentAssignment>} />
+          <Route path="milk-collections" element={<RequireAgentRole type="collection"><MilkCollectionsLanding /></RequireAgentRole>} />
           <Route path="milk-collections/routes" element={<CollectionRoutesPage />} />
           <Route path="milk-collections/farmer-report" element={<FarmerMilkReportPage />} />
           <Route path="milk-collections/totals" element={<TotalCollectionsPage />} />
           <Route path="milk-collections/manage" element={<MilkCollectionPage />} />
-          <Route path="milk-collections/:villageId" element={<RequireAgentAssignment type="collection"><VillageCollectionDetailPage /></RequireAgentAssignment>} />
-          <Route path="deliveries" element={<RequireAgentAssignment type="delivery"><DeliveryManifestPage /></RequireAgentAssignment>} />
+          <Route path="milk-collections/:villageId" element={<RequireAgentRole type="collection"><VillageCollectionDetailPage /></RequireAgentRole>} />
+          <Route path="deliveries" element={<RequireAgentRole type="delivery"><DeliveryManifestPage /></RequireAgentRole>} />
           <Route path="routes" element={<RouteListPage />} />
           <Route path="routes/map" element={<RouteMapPage />} />
           <Route path="tracking/live-gps" element={<LiveVehicleTrackingPage />} />
@@ -188,7 +188,7 @@ export default function App() {
           <Route path="collections/assignments" element={<Navigate to="/collections/agents-management" replace />} />
           <Route path="collections/remittances" element={<AgentRemittancePage />} />
           <Route path="collections/balances" element={<AgentBalancesPage />} />
-          <Route path="collections/dashboard" element={<RequireAgentAssignment type="pickup"><AgentCollectionDashboardPage /></RequireAgentAssignment>} />
+          <Route path="collections/dashboard" element={<RequireAgentRole type="pickup"><AgentCollectionDashboardPage /></RequireAgentRole>} />
           <Route path="collections/my-work" element={<Navigate to="/milk-collections" replace />} />
           <Route path="collections/agents-management" element={<AgentsManagementPage />} />
           <Route path="slips/*" element={<Navigate to="/milk-collections" replace />} />

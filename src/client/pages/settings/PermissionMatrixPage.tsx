@@ -18,7 +18,7 @@ const ROLE_LABELS: Record<string, string> = {
   super_admin: 'Super Admin',
   admin: 'Admin',
   billing_staff: 'Billing Staff',
-  delivery_agent: 'Delivery Agent',
+  delivery_agent: 'Field Agent',
   read_only: 'Read Only',
 };
 

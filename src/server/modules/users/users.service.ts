@@ -16,6 +16,7 @@ export async function listUsers(pagination: PaginationParams) {
         email: true,
         name: true,
         role: true,
+        agentRoles: true,
         isActive: true,
         lastLoginAt: true,
         createdAt: true,

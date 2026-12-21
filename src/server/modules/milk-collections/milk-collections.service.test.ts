@@ -63,7 +63,6 @@ vi.mock('../../index.js', () => ({
 
 import {
   getAgentCollectionDashboard,
-  getAgentRouteAssignmentSummary,
   getMilkCollectionSummary,
   saveCollectionRouteStops,
   saveMilkCollection,
@@ -190,7 +189,7 @@ describe('saveCollectionRouteStops', () => {
 
     mockRouteFindUnique.mockResolvedValueOnce({ id: routeId, name: 'Collection Route A', isActive: true });
     mockVillageFindMany.mockResolvedValueOnce([{ id: villageId, name: 'Rampur', isActive: true }]);
-    mockUserFindMany.mockResolvedValueOnce([{ id: agentId, role: 'delivery_agent' }]);
+    mockUserFindMany.mockResolvedValueOnce([{ id: agentId, name: 'Ravi', role: 'delivery_agent', agentRoles: ['collection'] }]);
     mockRouteFindUnique.mockResolvedValueOnce({
       id: routeId,
       name: 'Collection Route A',
@@ -267,26 +266,6 @@ describe('saveMilkCollection', () => {
       }),
     );
     expect(mockMilkCollectionUpsert).toHaveBeenCalled();
-  });
-});
-
-describe('getAgentRouteAssignmentSummary', () => {
-  it('reports both flags true when the agent has both route types assigned', async () => {
-    mockRouteCount.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
-    const result = await getAgentRouteAssignmentSummary('agent-1');
-    expect(result).toEqual({ hasDeliveryAssignment: true, hasCollectionAssignment: true });
-  });
-
-  it('reports collection-only when the agent has no delivery route', async () => {
-    mockRouteCount.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
-    const result = await getAgentRouteAssignmentSummary('agent-1');
-    expect(result).toEqual({ hasDeliveryAssignment: false, hasCollectionAssignment: true });
-  });
-
-  it('reports neither when the agent has no route assignments at all', async () => {
-    mockRouteCount.mockResolvedValue(0);
-    const result = await getAgentRouteAssignmentSummary('agent-1');
-    expect(result).toEqual({ hasDeliveryAssignment: false, hasCollectionAssignment: false });
   });
 });
 

@@ -7,7 +7,7 @@ import { usePageTitle } from '@/hooks/usePageTitle';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { startSyncEngine } from '@/lib/slips/syncEngine';
-import { canAccessFeature, type AgentAssignmentType } from '@/lib/accessControl';
+import { canAccessFeature, type AgentRole } from '@/lib/accessControl';
 import {
   LayoutDashboard,
   Users,
@@ -49,7 +49,7 @@ interface NavItem {
   // *this specific agent* is actually assigned to a route of that type,
   // rather than every delivery_agent seeing it regardless of assignment.
   // Every other role keeps using `permission` alone, as before.
-  requiresAgentAssignment?: AgentAssignmentType;
+  requiresAgentRole?: AgentRole;
   icon: React.ReactNode;
 }
 
@@ -61,9 +61,9 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Subscriptions', to: '/subscriptions', permission: 'subscriptions', icon: <ClipboardList className="h-4 w-4" /> },
   { label: 'Orders', to: '/orders', permission: 'orders', icon: <ClipboardCheck className="h-4 w-4" /> },
   { label: 'Milk Summary', to: '/orders/summary', permission: 'milk_summary', icon: <BarChart3 className="h-4 w-4" /> },
-  { label: 'Milk Collection', to: '/milk-collections', permission: 'milk_collection', requiresAgentAssignment: 'collection', icon: <Milk className="h-4 w-4" /> },
+  { label: 'Milk Collection', to: '/milk-collections', permission: 'milk_collection', requiresAgentRole: 'collection', icon: <Milk className="h-4 w-4" /> },
   { label: 'Collection Routes', to: '/milk-collections/routes', permission: 'milk_collection', icon: <Navigation className="h-4 w-4" /> },
-  { label: 'Deliveries', to: '/deliveries', permission: 'deliveries', requiresAgentAssignment: 'delivery', icon: <Truck className="h-4 w-4" /> },
+  { label: 'Deliveries', to: '/deliveries', permission: 'deliveries', requiresAgentRole: 'delivery', icon: <Truck className="h-4 w-4" /> },
   { label: 'Routes', to: '/routes', permission: 'routes', icon: <MapPin className="h-4 w-4" /> },
   { label: 'Live GPS', to: '/tracking/live-gps', permission: 'live_gps', icon: <Navigation className="h-4 w-4" /> },
   { label: 'Billing', to: '/billing', permission: 'billing', icon: <Receipt className="h-4 w-4" /> },
@@ -84,7 +84,7 @@ const PICKUP_NAV_ITEMS: NavItem[] = [
   { label: 'Pickup Overview', to: '/collections/overview', permission: 'collections_overview', icon: <DollarSign className="h-4 w-4" /> },
   { label: 'Remittances', to: '/collections/remittances', permission: 'remittances', icon: <RefreshCw className="h-4 w-4" /> },
   { label: 'Agent Balances', to: '/collections/balances', permission: 'agent_balances', icon: <BookOpen className="h-4 w-4" /> },
-  { label: 'My Pickups', to: '/collections/dashboard', permission: 'agent_collections_dashboard', requiresAgentAssignment: 'pickup', icon: <ClipboardCheck className="h-4 w-4" /> },
+  { label: 'My Pickups', to: '/collections/dashboard', permission: 'agent_collections_dashboard', requiresAgentRole: 'pickup', icon: <ClipboardCheck className="h-4 w-4" /> },
 ];
 
 function getVisibleItems(items: NavItem[], permissions: Set<string>, isSuperAdmin: boolean, user: User) {

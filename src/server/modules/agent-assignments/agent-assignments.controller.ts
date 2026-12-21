@@ -80,3 +80,22 @@ export async function list(req: Request, res: Response, next: NextFunction) {
     next(err);
   }
 }
+
+export async function listEmployees(_req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json({ data: await agentAssignmentsService.listFieldEmployees() });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function setRoles(req: Request, res: Response, next: NextFunction) {
+  try {
+    const updated = await agentAssignmentsService.setAgentRoles(param(req, 'id'), req.body.roles);
+    res.locals.audit = { actionType: 'update', entityType: 'user_agent_roles', entityId: updated.id };
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+}
+

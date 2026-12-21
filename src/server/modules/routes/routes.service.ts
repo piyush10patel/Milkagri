@@ -365,17 +365,25 @@ export async function assignAgents(routeId: string, input: { agentIds: string[] 
   if (input.agentIds.length > 0) {
     const agents = await prisma.user.findMany({
       where: { id: { in: input.agentIds }, isActive: true },
-      select: { id: true, role: true },
+      select: { id: true, name: true, role: true, agentRoles: true },
     });
-    const agentMap = new Map(agents.map((a) => [a.id, a.role]));
+    const agentMap = new Map(agents.map((a) => [a.id, a]));
+    const requiredRole = route.routeType === 'collection' ? 'collection' : 'delivery';
+    const roleName = requiredRole === 'collection' ? 'Milk collection' : 'Delivery';
 
     for (const agentId of input.agentIds) {
-      if (!agentMap.has(agentId)) {
+      const agent = agentMap.get(agentId);
+      if (!agent) {
         throw new NotFoundError(`Agent not found or inactive: ${agentId}`);
       }
-      if (agentMap.get(agentId) !== 'delivery_agent') {
+      if (agent.role !== 'delivery_agent') {
         throw new ValidationError('Only delivery agents can be assigned to routes', {
           agentIds: [`User ${agentId} is not a delivery agent`],
+        });
+      }
+      if (!agent.agentRoles.includes(requiredRole)) {
+        throw new ValidationError(`${agent.name} does not have the ${roleName} role`, {
+          agentIds: [`Give ${agent.name} the ${roleName} role under Employees & job roles first`],
         });
       }
     }

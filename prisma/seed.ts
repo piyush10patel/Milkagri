@@ -107,6 +107,7 @@ async function main() {
       passwordHash: agentPasswordHash,
       name: 'Ravi Kumar',
       role: 'delivery_agent',
+      agentRoles: ['delivery', 'collection', 'pickup'],
     },
   });
 
@@ -118,6 +119,7 @@ async function main() {
       passwordHash: agentPasswordHash,
       name: 'Suresh Patel',
       role: 'delivery_agent',
+      agentRoles: ['delivery', 'collection', 'pickup'],
     },
   });
 

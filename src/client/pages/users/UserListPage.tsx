@@ -4,10 +4,11 @@ import { Link } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useModalFocusTrap } from '@/hooks/useModalFocusTrap';
 
-interface UserItem { id: string; name: string; email: string; role: string; isActive: boolean; lastLoginAt?: string; createdAt: string; }
+interface UserItem { id: string; name: string; email: string; role: string; agentRoles?: string[]; isActive: boolean; lastLoginAt?: string; createdAt: string; }
+const AGENT_ROLE_LABELS: Record<string, string> = { delivery: 'Delivery', collection: 'Milk collection', pickup: 'Pickup' };
 interface ListResponse { data: UserItem[]; pagination: { page: number; limit: number; total: number; totalPages: number }; }
 
-const ROLE_LABELS: Record<string, string> = { super_admin: 'Super Admin', admin: 'Admin', delivery_agent: 'Delivery Agent', billing_staff: 'Billing Staff', read_only: 'Read Only' };
+const ROLE_LABELS: Record<string, string> = { super_admin: 'Super Admin', admin: 'Admin', delivery_agent: 'Field Agent', billing_staff: 'Billing Staff', read_only: 'Read Only' };
 
 export default function UserListPage() {
   const queryClient = useQueryClient();
@@ -55,6 +56,11 @@ export default function UserListPage() {
                 <td className="px-4 py-3 text-sm text-gray-700">{u.email}</td>
                 <td className="px-4 py-3 text-sm">
                   <span className="inline-block rounded-full bg-blue-100 text-blue-800 text-xs px-2 py-0.5">{ROLE_LABELS[u.role] ?? u.role}</span>
+                  {u.role === 'delivery_agent' && (
+                    <span className="ml-1.5 text-xs text-gray-500">
+                      {u.agentRoles?.length ? u.agentRoles.map((r) => AGENT_ROLE_LABELS[r] ?? r).join(', ') : 'No job role'}
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-sm">
                   <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${u.isActive ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>

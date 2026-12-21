@@ -2,9 +2,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { usePermissions } from '@/hooks/usePermissions';
-import { canAccessFeature } from '@/lib/accessControl';
+import { canAccessFeature, hasAgentRole, type AgentRole } from '@/lib/accessControl';
 import { Link } from 'react-router-dom';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import {
   Truck,
   Clock,
@@ -22,6 +22,9 @@ import {
   MapPin,
   ClipboardList,
   BarChart3,
+  Milk,
+  Wallet,
+  ArrowRight,
 } from 'lucide-react';
 import { Card, CardHeader, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -55,25 +58,13 @@ interface HandoverResponse {
   endDate: string;
 }
 
-interface AgentCollectionDashboardResponse {
-  date: string;
-  deliveryRoutes: Array<{ id: string; name: string }>;
-  collectionRoutes: Array<{
-    id: string;
-    name: string;
-    villages: Array<{
-      villageId: string;
-      villageName: string;
-      deliverySession: 'morning' | 'evening';
-      farmers: Array<{ id: string; name: string }>;
-    }>;
-  }>;
-}
-
 export default function DashboardPage() {
   const { user } = useAuth();
   const { permissions } = usePermissions();
   const isSuperAdmin = user?.role === 'super_admin';
+  // Field agents get their own "My work" view; the business KPIs below are
+  // admin data they have no permission to load.
+  const isAgent = user?.role === 'delivery_agent';
   const now = new Date();
   const pad2 = (value: number) => String(value).padStart(2, '0');
   const today = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
@@ -81,12 +72,14 @@ export default function DashboardPage() {
 
   const { data: milkSummaryData } = useQuery({
     queryKey: ['dashboard', 'milk-summary', today],
+    enabled: !isAgent,
     queryFn: () =>
       api.get<{ totals: { planned: number; pending: number } }>(`/api/v1/orders/milk-summary?date=${today}`),
   });
 
   const { data: revenueData } = useQuery({
     queryKey: ['dashboard', 'revenue', monthStart, today],
+    enabled: !isAgent,
     queryFn: () =>
       api.get<{ data: Array<{ revenue: number }> }>(
         `/api/v1/reports/revenue?startDate=${monthStart}&endDate=${today}&groupBy=month`,
@@ -95,6 +88,7 @@ export default function DashboardPage() {
 
   const { data: outstandingData } = useQuery({
     queryKey: ['dashboard', 'outstanding'],
+    enabled: !isAgent,
     queryFn: () =>
       api.get<{ data: Array<{ totalOutstanding: number }>; summary?: { totalOutstanding: number } }>(
         '/api/v1/reports/outstanding?page=1&limit=1',
@@ -103,6 +97,7 @@ export default function DashboardPage() {
 
   const { data: customerData } = useQuery({
     queryKey: ['dashboard', 'customers'],
+    enabled: !isAgent,
     queryFn: () =>
       api.get<{ pagination: { total: number } }>('/api/v1/customers?status=active&page=1&limit=1'),
   });
@@ -112,12 +107,6 @@ export default function DashboardPage() {
     queryFn: () => api.get<{ data: { activeVehicles: number; generatedAt: string } }>('/api/v1/delivery/location/live?minutes=30'),
     enabled: user?.role === 'super_admin',
     refetchInterval: 30000,
-  });
-
-  const { data: agentDashboardData } = useQuery({
-    queryKey: ['agent-collection-dashboard', today],
-    queryFn: () => api.get<AgentCollectionDashboardResponse>(`/api/v1/milk-collections/agent-dashboard?date=${today}`),
-    enabled: user?.role === 'delivery_agent',
   });
 
   const todayDeliveries = milkSummaryData?.totals?.planned ?? 0;
@@ -133,29 +122,30 @@ export default function DashboardPage() {
   const quickActionsVisible = user
     ? [
         { to: '/orders', permission: 'orders', label: 'Orders', icon: <ClipboardList className="h-3.5 w-3.5" /> },
-        { to: '/deliveries', permission: 'deliveries', requiresAgentAssignment: 'delivery' as const, label: 'Deliveries', icon: <Truck className="h-3.5 w-3.5" /> },
+        { to: '/deliveries', permission: 'deliveries', requiresAgentRole: 'delivery' as const, label: 'Deliveries', icon: <Truck className="h-3.5 w-3.5" /> },
         { to: '/billing', permission: 'billing', label: 'Billing', icon: <IndianRupee className="h-3.5 w-3.5" /> },
         { to: '/reports', permission: 'reports', label: 'Reports', icon: <BarChart3 className="h-3.5 w-3.5" /> },
       ].filter((action) => canAccessFeature(user, permissions, isSuperAdmin, action))
     : [];
 
+  const greeting = `Good ${now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening'}, ${user?.name?.split(' ')[0] ?? 'User'}`;
+
+  if (isAgent && user) {
+    return (
+      <div className="space-y-6">
+        <div className="animate-slide-up">
+          <PageHeader title={greeting} description={`Your work for ${today}`} />
+        </div>
+        <AgentWork roles={AGENT_WORK.filter((work) => hasAgentRole(user, work.role))} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="animate-slide-up">
-        <PageHeader
-          title={`Good ${now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening'}, ${user?.name?.split(' ')[0] ?? 'User'}`}
-          description={`Here's your overview for ${today}`}
-        />
+        <PageHeader title={greeting} description={`Here's your overview for ${today}`} />
       </div>
-
-      {/* This widget is a milk-collection quick-entry form — showing it to
-          an agent with no collection route assigned would just be an empty,
-          non-functional "No villages scheduled" dropdown. */}
-      {user?.role === 'delivery_agent' && user.assignments?.hasCollectionAssignment && (
-        <div className="animate-slide-up">
-          <AgentWorkPanel today={today} data={agentDashboardData} />
-        </div>
-      )}
 
       {/* KPI Cards */}
       <div className="animate-slide-up grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
@@ -244,154 +234,65 @@ export default function DashboardPage() {
   );
 }
 
-function AgentWorkPanel({ today, data }: { today: string; data: AgentCollectionDashboardResponse | undefined }) {
-  const queryClient = useQueryClient();
-  const [selectedVillageId, setSelectedVillageId] = useState('');
-  const [selectedFarmerId, setSelectedFarmerId] = useState('');
-  const [selectedSession, setSelectedSession] = useState<'morning' | 'evening'>('morning');
-  const [quantity, setQuantity] = useState('');
-  const [error, setError] = useState('');
+const AGENT_WORK: Array<{ role: AgentRole; to: string; title: string; description: string; icon: React.ReactNode }> = [
+  {
+    role: 'delivery',
+    to: '/deliveries',
+    title: 'Deliveries',
+    description: "Today's delivery list for your routes",
+    icon: <Truck className="h-6 w-6 text-primary-600" />,
+  },
+  {
+    role: 'collection',
+    to: '/milk-collections',
+    title: 'Milk collection',
+    description: 'Record morning and evening milk for your villages',
+    icon: <Milk className="h-6 w-6 text-primary-600" />,
+  },
+  {
+    role: 'pickup',
+    to: '/collections/dashboard',
+    title: 'My pickups',
+    description: 'Collect payments from your customers',
+    icon: <Wallet className="h-6 w-6 text-primary-600" />,
+  },
+];
 
-  const assignedStops = useMemo(
-    () => (data?.collectionRoutes ?? []).flatMap((route) => route.villages ?? []),
-    [data],
-  );
-  const villageOptions = useMemo(
-    () => Array.from(new Map(assignedStops.map((stop) => [stop.villageId, { id: stop.villageId, name: stop.villageName }])).values()),
-    [assignedStops],
-  );
-  const selectedStop = assignedStops.find((stop) => stop.villageId === selectedVillageId && stop.deliverySession === selectedSession);
-  const farmerOptions = selectedStop?.farmers ?? [];
-
-  useEffect(() => {
-    if (assignedStops.length === 0) {
-      setSelectedVillageId('');
-      setSelectedFarmerId('');
-      return;
-    }
-
-    const currentStop = assignedStops.find(
-      (stop) => stop.villageId === selectedVillageId && stop.deliverySession === selectedSession,
+function AgentWork({ roles }: { roles: typeof AGENT_WORK }) {
+  if (roles.length === 0) {
+    return (
+      <Card>
+        <CardContent>
+          <EmptyState
+            title="No job assigned yet"
+            description="Ask an admin to give you a delivery, milk collection or pickup role."
+          />
+        </CardContent>
+      </Card>
     );
-    if (currentStop) return;
-
-    const nextStop = assignedStops.find((stop) => stop.villageId === selectedVillageId) ?? assignedStops[0];
-    setSelectedVillageId(nextStop.villageId);
-    setSelectedSession(nextStop.deliverySession);
-    setSelectedFarmerId('');
-  }, [assignedStops, selectedSession, selectedVillageId]);
-
-  const saveMutation = useMutation({
-    mutationFn: (body: { villageId: string; farmerId: string; collectionDate: string; deliverySession: 'morning' | 'evening'; quantity: number }) =>
-      api.post('/api/v1/milk-collections', body),
-    onSuccess: () => {
-      setQuantity('');
-      setError('');
-      queryClient.invalidateQueries({ queryKey: ['agent-collection-dashboard'] });
-    },
-    onError: (err: any) => {
-      setError(err?.message || 'Failed to save milk collection');
-    },
-  });
+  }
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-primary-50 p-2.5">
-            <ClipboardList className="h-5 w-5 text-primary-600" />
-          </div>
-          <div>
-            <h2 className="text-sm font-semibold text-neutral-900">My Assigned Work</h2>
-            <p className="text-xs text-neutral-500 mt-0.5">
-              Delivery routes: {(data?.deliveryRoutes ?? []).map((route) => route.name).join(', ') || 'None assigned'}
-            </p>
-            <p className="text-xs text-neutral-500">
-              Collection routes: {(data?.collectionRoutes ?? []).map((route) => route.name).join(', ') || 'None assigned'}
-            </p>
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="flex flex-wrap gap-3 items-end"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!selectedVillageId || !selectedFarmerId || !quantity) return;
-            saveMutation.mutate({
-              villageId: selectedVillageId,
-              farmerId: selectedFarmerId,
-              collectionDate: today,
-              deliverySession: selectedSession,
-              quantity: Number(quantity),
-            });
-          }}
-        >
-          <div className="min-w-[160px] flex-1">
-            <label className="block text-xs font-medium text-neutral-600 mb-1">Village</label>
-            <select
-              value={selectedVillageId}
-              onChange={(e) => {
-                const vid = e.target.value;
-                setSelectedVillageId(vid);
-                setSelectedFarmerId('');
-                const validStop = assignedStops.find(s => s.villageId === vid && s.deliverySession === selectedSession);
-                if (!validStop) {
-                  const anyStop = assignedStops.find(s => s.villageId === vid);
-                  if (anyStop) setSelectedSession(anyStop.deliverySession);
-                }
-              }}
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:ring-2 focus:ring-primary-200 focus:border-primary-400 transition-all"
-              required
-            >
-              <option value="">{villageOptions.length > 0 ? 'Select village' : 'No villages scheduled'}</option>
-              {villageOptions.map((village) => <option key={village.id} value={village.id}>{village.name}</option>)}
-            </select>
-          </div>
-          <div className="min-w-[130px]">
-            <label className="block text-xs font-medium text-neutral-600 mb-1">Session</label>
-            <select
-              value={selectedSession}
-              onChange={(e) => { setSelectedSession(e.target.value as 'morning' | 'evening'); setSelectedFarmerId(''); }}
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:ring-2 focus:ring-primary-200 focus:border-primary-400 transition-all"
-            >
-              <option value="morning">Morning</option>
-              <option value="evening">Evening</option>
-            </select>
-          </div>
-          <div className="min-w-[160px] flex-1">
-            <label className="block text-xs font-medium text-neutral-600 mb-1">Farmer</label>
-            <select
-              value={selectedFarmerId}
-              onChange={(e) => setSelectedFarmerId(e.target.value)}
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:ring-2 focus:ring-primary-200 focus:border-primary-400 transition-all"
-              required
-            >
-              <option value="">{selectedStop ? 'Select farmer' : 'No farmer'}</option>
-              {farmerOptions.map((farmer) => <option key={farmer.id} value={farmer.id}>{farmer.name}</option>)}
-            </select>
-          </div>
-          <div className="min-w-[100px]">
-            <label className="block text-xs font-medium text-neutral-600 mb-1">Liters</label>
-            <input
-              type="number" min="0.001" step="0.001"
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-              placeholder="0.000"
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:ring-2 focus:ring-primary-200 focus:border-primary-400 transition-all"
-              required
-            />
-          </div>
-          <div className="pb-px">
-            <Button type="submit" loading={saveMutation.isPending} size="md">
-              <Plus className="h-3.5 w-3.5" />
-              Save Milk
-            </Button>
-          </div>
-        </form>
-        {error && <p className="mt-2 text-sm text-danger-600">{error}</p>}
-      </CardContent>
-    </Card>
+    <div className="animate-slide-up grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      {roles.map((work) => (
+        <Link key={work.role} to={work.to} className="group">
+          <Card hover className="h-full">
+            <CardContent>
+              <div className="flex items-start gap-4">
+                <div className="rounded-xl bg-primary-50 p-3">{work.icon}</div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-neutral-900 flex items-center gap-1">
+                    {work.title}
+                    <ArrowRight className="h-3.5 w-3.5 text-neutral-400 transition-transform group-hover:translate-x-0.5" />
+                  </p>
+                  <p className="mt-1 text-xs text-neutral-500">{work.description}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </Link>
+      ))}
+    </div>
   );
 }
 

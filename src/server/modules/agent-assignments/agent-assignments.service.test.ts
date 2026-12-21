@@ -11,6 +11,9 @@ const mockAssignmentFindMany = vi.fn();
 const mockAssignmentFindUnique = vi.fn();
 const mockAssignmentDelete = vi.fn();
 const mockAssignmentCount = vi.fn();
+const mockUserFindMany = vi.fn();
+const mockUserUpdate = vi.fn();
+const mockRouteAgentCount = vi.fn();
 
 vi.mock('../../index.js', () => ({
   prisma: {
@@ -19,6 +22,11 @@ vi.mock('../../index.js', () => ({
     },
     user: {
       findUnique: (...args: any[]) => mockUserFindUnique(...args),
+      findMany: (...args: any[]) => mockUserFindMany(...args),
+      update: (...args: any[]) => mockUserUpdate(...args),
+    },
+    routeAgent: {
+      count: (...args: any[]) => mockRouteAgentCount(...args),
     },
     customerAgentAssignment: {
       upsert: (...args: any[]) => mockAssignmentUpsert(...args),
@@ -35,9 +43,10 @@ import {
   assignCustomer,
   getAssignmentsByAgent,
   getAssignmentByCustomer,
-  hasPickupAssignment,
   removeAssignment,
   listAssignments,
+  listFieldEmployees,
+  setAgentRoles,
 } from './agent-assignments.service.js';
 
 // ---------------------------------------------------------------------------
@@ -47,8 +56,8 @@ function makeCustomer(id: string) {
   return { id, name: `Customer ${id.slice(0, 6)}`, phone: '9876543210', status: 'active' };
 }
 
-function makeAgent(id: string, role = 'delivery_agent') {
-  return { id, name: `Agent ${id.slice(0, 6)}`, email: `agent-${id.slice(0, 6)}@test.com`, role };
+function makeAgent(id: string, role = 'delivery_agent', agentRoles: string[] = ['pickup']) {
+  return { id, name: `Agent ${id.slice(0, 6)}`, email: `agent-${id.slice(0, 6)}@test.com`, role, agentRoles };
 }
 
 function makeAssignment(customerId: string, agentId: string, overrides: Record<string, unknown> = {}) {
@@ -270,17 +279,79 @@ describe('removeAssignment — error cases', () => {
   });
 });
 
-describe('hasPickupAssignment', () => {
+describe('assignCustomer — pickup role', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('is true when the agent has at least one customer assigned for pickup', async () => {
-    mockAssignmentCount.mockResolvedValue(2);
-    await expect(hasPickupAssignment('agent-1')).resolves.toBe(true);
-    expect(mockAssignmentCount).toHaveBeenCalledWith({ where: { agentId: 'agent-1' } });
-  });
+  it('rejects an agent who does not have the Pickup role', async () => {
+    mockCustomerFindUnique.mockResolvedValue(makeCustomer('00000000-0000-0000-0000-000000000001'));
+    mockUserFindUnique.mockResolvedValue(makeAgent('00000000-0000-0000-0000-000000000002', 'delivery_agent', ['delivery']));
 
-  it('is false when the agent has no customers assigned for pickup', async () => {
-    mockAssignmentCount.mockResolvedValue(0);
-    await expect(hasPickupAssignment('agent-1')).resolves.toBe(false);
+    await expect(
+      assignCustomer({ customerId: '00000000-0000-0000-0000-000000000001', agentId: '00000000-0000-0000-0000-000000000002' }),
+    ).rejects.toThrow('does not have the Pickup role');
+    expect(mockAssignmentUpsert).not.toHaveBeenCalled();
   });
 });
+
+describe('setAgentRoles', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('saves any combination of roles in a stable order', async () => {
+    mockUserFindUnique.mockResolvedValue({ id: 'u1', name: 'Ravi', role: 'delivery_agent', agentRoles: [] });
+    mockUserUpdate.mockResolvedValue({ id: 'u1', agentRoles: ['delivery', 'pickup'] });
+
+    await setAgentRoles('u1', ['pickup', 'delivery']);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'u1' }, data: { agentRoles: ['delivery', 'pickup'] } }),
+    );
+  });
+
+  it('refuses to remove a role while work under it is still assigned', async () => {
+    mockUserFindUnique.mockResolvedValue({ id: 'u1', name: 'Ravi', role: 'delivery_agent', agentRoles: ['delivery', 'pickup'] });
+    mockAssignmentCount.mockResolvedValue(3);
+
+    await expect(setAgentRoles('u1', ['delivery'])).rejects.toThrow("Unassign Ravi's 3 pickup customers");
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it('allows removing a role once nothing is assigned under it', async () => {
+    mockUserFindUnique.mockResolvedValue({ id: 'u1', name: 'Ravi', role: 'delivery_agent', agentRoles: ['collection'] });
+    mockRouteAgentCount.mockResolvedValue(0);
+    mockUserUpdate.mockResolvedValue({ id: 'u1', agentRoles: [] });
+
+    await setAgentRoles('u1', []);
+    expect(mockRouteAgentCount).toHaveBeenCalledWith({ where: { userId: 'u1', route: { routeType: 'collection' } } });
+    expect(mockUserUpdate).toHaveBeenCalled();
+  });
+
+  it('only applies to field agent accounts', async () => {
+    mockUserFindUnique.mockResolvedValue({ id: 'u1', name: 'Asha', role: 'admin', agentRoles: [] });
+    await expect(setAgentRoles('u1', ['pickup'])).rejects.toThrow('field agent accounts');
+  });
+});
+
+describe('listFieldEmployees', () => {
+  it('splits active routes by type and counts pickup customers', async () => {
+    mockUserFindMany.mockResolvedValue([
+      {
+        id: 'u1',
+        name: 'Ravi',
+        email: 'ravi@test.com',
+        isActive: true,
+        agentRoles: ['delivery', 'collection'],
+        routeAgents: [
+          { route: { id: 'r1', name: 'Town', routeType: 'delivery', isActive: true } },
+          { route: { id: 'r2', name: 'Rampur', routeType: 'collection', isActive: true } },
+          { route: { id: 'r3', name: 'Old', routeType: 'delivery', isActive: false } },
+        ],
+        _count: { agentAssignments: 4 },
+      },
+    ]);
+
+    const [employee] = await listFieldEmployees();
+    expect(employee.deliveryRoutes).toEqual([{ id: 'r1', name: 'Town' }]);
+    expect(employee.collectionRoutes).toEqual([{ id: 'r2', name: 'Rampur' }]);
+    expect(employee.pickupCustomerCount).toBe(4);
+  });
+});
+

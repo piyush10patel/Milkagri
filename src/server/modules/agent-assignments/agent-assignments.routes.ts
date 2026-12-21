@@ -7,6 +7,7 @@ import { auditLog } from '../../middleware/auditLog.js';
 import {
   assignCustomerSchema,
   listAssignmentsQuerySchema,
+  setAgentRolesSchema,
 } from './agent-assignments.types.js';
 import { uuidParamSchema } from '../../lib/paramSchemas.js';
 import * as controller from './agent-assignments.controller.js';
@@ -36,6 +37,20 @@ router.get(
   authorize('agent_assignments'),
   validate({ query: listAssignmentsQuerySchema }),
   controller.list,
+);
+
+// ---------------------------------------------------------------------------
+// Field employees and their job roles (delivery / milk collection / pickup)
+// ---------------------------------------------------------------------------
+router.get('/employees', authorize('agent_assignments'), controller.listEmployees);
+
+router.put(
+  '/employees/:id/roles',
+  authorize('agent_assignments'),
+  csrfProtection,
+  validate({ params: uuidParamSchema, body: setAgentRolesSchema }),
+  auditLog(),
+  controller.setRoles,
 );
 
 // ---------------------------------------------------------------------------

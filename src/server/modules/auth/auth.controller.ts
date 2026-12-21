@@ -1,35 +1,21 @@
 import type { Request, Response, NextFunction } from 'express';
 import { registerDemoAccount, verifyCredentials, type AuthenticatedUser } from './auth.service.js';
 import { UnauthorizedError } from '../../lib/errors.js';
-import { getAgentRouteAssignmentSummary } from '../milk-collections/milk-collections.service.js';
-import { hasPickupAssignment } from '../agent-assignments/agent-assignments.service.js';
-
-export interface AgentAssignmentSummary {
-  hasDeliveryAssignment: boolean;
-  hasCollectionAssignment: boolean;
-  hasPickupAssignment: boolean;
-}
+import { prisma } from '../../index.js';
 
 /**
- * These three flags are only meaningful for delivery_agent accounts —
- * every other role's nav/page visibility is governed by the permission
- * matrix instead, not by a personal assignment. A single delivery_agent
- * can be any combination of the three "hats":
- *  - delivery: assigned a delivery route (customer milk/product delivery)
- *  - collection: assigned a milk-collection route (farmers/villages)
- *  - pickup: has customers assigned to them for payment pickup
+ * Field jobs for a delivery_agent account — any combination of delivery,
+ * milk collection and pickup, set by an admin on the Agents Management
+ * page. Other roles are governed by the permission matrix instead.
  */
-async function getAssignmentsForUser(role: string, userId: string): Promise<AgentAssignmentSummary | null> {
+async function getAgentRoles(role: string, userId: string): Promise<string[] | null> {
   if (role !== 'delivery_agent') return null;
-  const [routeAssignments, pickup] = await Promise.all([
-    getAgentRouteAssignmentSummary(userId),
-    hasPickupAssignment(userId),
-  ]);
-  return { ...routeAssignments, hasPickupAssignment: pickup };
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { agentRoles: true } });
+  return user?.agentRoles ?? [];
 }
 
 async function saveUserSession(req: Request, res: Response, next: NextFunction, user: AuthenticatedUser, status = 200) {
-  const assignments = await getAssignmentsForUser(user.role, user.id);
+  const agentRoles = await getAgentRoles(user.role, user.id);
 
   // Regenerate the session ID on login/register so a session a client
   // obtained before authenticating (e.g. just by hitting /api/csrf-token)
@@ -60,7 +46,7 @@ async function saveUserSession(req: Request, res: Response, next: NextFunction, 
           name: user.name,
           role: user.role,
           isDemo: user.isDemo,
-          assignments,
+          agentRoles,
         },
       });
     });
@@ -112,7 +98,7 @@ export async function me(req: Request, res: Response, next: NextFunction): Promi
     }
 
     const role = (req.session as any).userRole;
-    const assignments = await getAssignmentsForUser(role, userId);
+    const agentRoles = await getAgentRoles(role, userId);
 
     res.json({
       user: {
@@ -121,7 +107,7 @@ export async function me(req: Request, res: Response, next: NextFunction): Promi
         name: (req.session as any).userName,
         role,
         isDemo: Boolean((req.session as any).isDemo),
-        assignments,
+        agentRoles,
       },
     });
   } catch (err) {

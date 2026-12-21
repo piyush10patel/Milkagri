@@ -32,16 +32,22 @@ async function assertValidCollectionAgentIds(agentIds: string[]) {
 
   const agents = await prisma.user.findMany({
     where: { id: { in: agentIds }, isActive: true },
-    select: { id: true, role: true },
+    select: { id: true, name: true, role: true, agentRoles: true },
   });
-  const agentMap = new Map(agents.map((agent) => [agent.id, agent.role]));
+  const agentMap = new Map(agents.map((agent) => [agent.id, agent]));
 
   for (const agentId of agentIds) {
-    if (!agentMap.has(agentId)) {
+    const agent = agentMap.get(agentId);
+    if (!agent) {
       throw new NotFoundError(`Agent not found or inactive: ${agentId}`);
     }
-    if (agentMap.get(agentId) !== 'delivery_agent') {
+    if (agent.role !== 'delivery_agent') {
       throw new ValidationError('Only delivery agents can be assigned to collection routes');
+    }
+    if (!agent.agentRoles.includes('collection')) {
+      throw new ValidationError(
+        `${agent.name} does not have the Milk collection role. Give it to them under Employees & job roles first.`,
+      );
     }
   }
 }
@@ -1060,37 +1066,6 @@ export async function deleteMilkVehicleShiftLoad(id: string) {
   if (!existing) throw new NotFoundError('Vehicle shift load record not found');
   await prisma.milkVehicleShiftLoad.delete({ where: { id } });
   return { id };
-}
-
-/**
- * Cheap, date-independent existence check for whether an agent is actually
- * assigned to any delivery route and/or any collection route — the same
- * criteria getAgentCollectionDashboard below uses, but without pulling in
- * farmers/entries/etc. Used to drive nav/page visibility so a delivery-only
- * agent doesn't see collection-only screens (and vice versa), rather than
- * every delivery_agent seeing everything uniformly regardless of what
- * they're actually assigned to.
- */
-export async function getAgentRouteAssignmentSummary(
-  userId: string,
-): Promise<{ hasDeliveryAssignment: boolean; hasCollectionAssignment: boolean }> {
-  const [deliveryCount, collectionCount] = await Promise.all([
-    prisma.route.count({
-      where: { isActive: true, routeType: 'delivery', routeAgents: { some: { userId } } },
-    }),
-    prisma.route.count({
-      where: {
-        isActive: true,
-        routeAgents: { some: { userId } },
-        OR: [{ routeType: 'collection' }, { collectionRouteStops: { some: {} } }],
-      },
-    }),
-  ]);
-
-  return {
-    hasDeliveryAssignment: deliveryCount > 0,
-    hasCollectionAssignment: collectionCount > 0,
-  };
 }
 
 export async function getAgentCollectionDashboard(userId: string, date: string) {
