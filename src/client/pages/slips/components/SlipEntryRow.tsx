@@ -7,6 +7,7 @@ import { FarmerCombobox } from './FarmerCombobox';
 import { TallySegmentedControl } from './TallySegmentedControl';
 import { ImageZoomModal } from './ImageZoomModal';
 import { parseWholeNumber, computeTotal } from '@/lib/slips/numeralParser';
+import { isUnusualQuantity } from '@/lib/slips/plausibility';
 import type { AnomalyFlag, FarmerRosterEntry, QuarterTally, SlipEntry } from '@/lib/slips/types';
 
 const FLAG_LABELS: Record<AnomalyFlag, string> = {
@@ -19,6 +20,7 @@ const FLAG_LABELS: Record<AnomalyFlag, string> = {
   slip_total_mismatch: "Doesn't match slip total",
   english_digits_on_hindi_slip: 'Check the number — AI read English digits',
   second_reading_differs: 'Two readings disagree — check the slip',
+  unusual_quantity: "Far from this farmer's usual milk — check the slip",
 };
 
 /** Tally strokes in a reading ("|", the Hindi danda "।", or "॥" for two). */
@@ -34,6 +36,8 @@ interface SlipEntryRowProps {
   roster: FarmerRosterEntry[];
   villageId: string;
   isDuplicateFarmer: boolean;
+  /** The chosen farmer's usual milk for this shift, if known. */
+  usualQuantity?: number | null;
   // Takes the entry id explicitly so the parent can pass one stable,
   // top-level callback (e.g. a useCallback'd handleEntryChange) directly —
   // no new closure per row per render, which is what React.memo below
@@ -41,7 +45,7 @@ interface SlipEntryRowProps {
   onChange: (entryId: string, patch: Partial<SlipEntry>) => void;
 }
 
-export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicateFarmer, onChange }: SlipEntryRowProps) {
+export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, roster, villageId, isDuplicateFarmer, usualQuantity = null, onChange }: SlipEntryRowProps) {
   const [zoomOpen, setZoomOpen] = useState(false);
   const [wholeText, setWholeText] = useState(
     entry.verified_whole !== null ? String(entry.verified_whole) : entry.raw_ocr.rawWhole,
@@ -58,8 +62,11 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
     if (parsedWhole.flags.length > 0) flags.add('non_numeric_whole');
     if (!entry.verified_farmer_id) flags.add('unmatched_farmer');
     if (isDuplicateFarmer) flags.add('duplicate_farmer_in_batch');
+    // Re-checked live, so it clears once the number (or farmer) is fixed.
+    flags.delete('unusual_quantity');
+    if (isUnusualQuantity(total, usualQuantity)) flags.add('unusual_quantity');
     return Array.from(flags);
-  }, [entry.flags, parsedWhole.flags, entry.verified_farmer_id, isDuplicateFarmer]);
+  }, [entry.flags, parsedWhole.flags, entry.verified_farmer_id, isDuplicateFarmer, total, usualQuantity]);
 
   function commitWhole(text: string) {
     setWholeText(text);
@@ -180,6 +187,11 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
               <p className="font-mono text-lg font-semibold text-neutral-900 tabular-nums">
                 {total !== null ? total.toFixed(2) : '—'}
               </p>
+              {usualQuantity !== null && (
+                <p className={cn('text-xs', isUnusualQuantity(total, usualQuantity) ? 'font-medium text-warning-700' : 'text-neutral-400')}>
+                  usually {usualQuantity} L
+                </p>
+              )}
             </div>
           </div>
 

@@ -7,6 +7,7 @@ import {
   buildImageNote,
   buildRequestBody,
   buildPrompt,
+  correctionsSection,
   digitValue,
   failureMessage,
   normalizeCheckRows,
@@ -302,5 +303,25 @@ describe('second reading of the numbers', () => {
   it('leaves the main reading alone when the readings found different row counts', () => {
     expect(applyCheckReading(main, [{ whole: '७', tally: '' }])).toEqual(main);
     expect(applyCheckReading(main, null)).toEqual(main);
+  });
+});
+
+describe("the village's past corrections", () => {
+  const corrections = [
+    { aiRead: '८', corrected: '7', count: 3 },
+    { aiRead: '9', corrected: '1', count: 1 },
+  ];
+
+  it('are listed in both readings, with the right digit in Hindi', () => {
+    const section = correctionsSection(corrections, 'hindi');
+    expect(section).toContain('read as "८", but the slip said ७ (7) — 3 times');
+    expect(section).toContain('read as "9", but the slip said १ (1)');
+    expect(buildPrompt(['Ramlal'], 'hindi', corrections)).toContain(section);
+    expect(buildCheckPrompt('hindi', corrections)).toContain(section);
+  });
+
+  it('add nothing when there are none', () => {
+    expect(correctionsSection([], 'hindi')).toBe('');
+    expect(buildPrompt([], 'hindi', [])).toBe(buildPrompt([], 'hindi'));
   });
 });

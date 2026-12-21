@@ -72,8 +72,11 @@ export function analyzeSlipWithCloud(
   strips: Blob[],
   farmerNames: string[] = [],
   numerals: SlipNumerals = 'hindi',
+  villageId?: string,
 ): Promise<CloudSlipResult> {
   const formData = new FormData();
+  // Lets the server remind the AI of digits corrected on this village's earlier slips.
+  if (villageId) formData.append('villageId', villageId);
   strips.forEach((strip, i) => formData.append('images', strip, `slip-${i + 1}.jpg`));
   if (farmerNames.length > 0) formData.append('farmerNames', JSON.stringify(farmerNames));
   formData.append('numerals', numerals);
@@ -115,7 +118,7 @@ export async function scanSlipToEntries(
   numerals: SlipNumerals = 'hindi',
 ): Promise<SlipEntry[]> {
   const villageRoster = roster.filter((f) => f.villageId === villageId && f.isActive);
-  const result = await analyzeSlipWithCloud(strips, villageRoster.map(farmerHint), numerals);
+  const result = await analyzeSlipWithCloud(strips, villageRoster.map(farmerHint), numerals, villageId);
 
   return result.rows.map((row, index) => {
     const digits = fixLookalikeDigits(row.whole, numerals);

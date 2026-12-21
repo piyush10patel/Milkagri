@@ -188,6 +188,15 @@ export async function saveEntry(req: Request, res: Response, next: NextFunction)
   }
 }
 
+export async function getUsualQuantities(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { villageId, date } = req.query as { villageId: string; date: string };
+    res.json(await service.getUsualQuantities(villageId, date, sessionUserId(req)));
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function submitShift(req: Request, res: Response, next: NextFunction) {
   try {
     res.json(await service.submitMilkCollection(req.body, sessionUserId(req)));

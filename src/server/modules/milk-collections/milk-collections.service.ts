@@ -1,4 +1,5 @@
 import { addDays, businessToday, dateOnly, daysBetween } from '../../lib/businessDate.js';
+import { digitValue } from '../../lib/devanagariDigits.js';
 import { prisma } from '../../index.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors.js';
 import type {
@@ -980,7 +981,7 @@ export async function saveMilkCollection(input: SaveMilkCollectionInput, userId:
     await prisma.farmer.updateMany({ where: { id: farmer.id, nameHi: null }, data: { nameHi: learnedHindiName } });
   }
 
-  return prisma.milkCollection.upsert({
+  const saved = await prisma.milkCollection.upsert({
     where: {
       farmerId_collectionDate_deliverySession: {
         farmerId: input.farmerId,
@@ -1009,6 +1010,9 @@ export async function saveMilkCollection(input: SaveMilkCollectionInput, userId:
       recorder: { select: { id: true, name: true } },
     },
   });
+  // Only once the entry is saved, so a retried upload isn't counted twice.
+  await rememberDigitCorrection(input.villageId, input.aiWhole, input.quantity);
+  return saved;
 }
 
 export async function saveVillageIndividualCollection(input: SaveVillageIndividualCollectionInput, userId: string) {
@@ -1891,5 +1895,102 @@ export async function submitMilkCollection(input: SubmitMilkCollectionInput, use
     submittedAt: saved.submittedAt.toISOString(),
     submittedBy: saved.submitter?.name ?? null,
     editableUntil: addDays(input.collectionDate, EDIT_WINDOW_DAYS - 1),
+  };
+}
+
+/**
+ * The whole-litres digits a person corrected on a scanned slip: what the AI
+ * read vs what was recorded. Only real digit misreads count — a blank
+ * reading or a matching value is not a correction.
+ */
+export function digitCorrectionFrom(aiWhole: string | undefined, quantity: number): { aiRead: string; corrected: string } | null {
+  const aiRead = aiWhole?.trim() ?? '';
+  if (!aiRead || quantity <= 0) return null;
+  const corrected = String(Math.trunc(quantity));
+  return digitValue(aiRead) === corrected ? null : { aiRead, corrected };
+}
+
+async function rememberDigitCorrection(villageId: string, aiWhole: string | undefined, quantity: number) {
+  const correction = digitCorrectionFrom(aiWhole, quantity);
+  if (!correction) return;
+  try {
+    await prisma.slipDigitCorrection.create({ data: { villageId, ...correction } });
+  } catch (err) {
+    // Learning is a bonus; never fail the save over it.
+    console.warn('[milk-collections] Could not remember a slip digit correction:', (err as Error).message);
+  }
+}
+
+const CORRECTION_LOOKBACK_DAYS = 60;
+const MAX_CORRECTION_ROWS = 200;
+
+/** The village's most frequent recent digit corrections, for the AI's instructions. */
+export async function getRecentDigitCorrections(villageId: string, limit = 8) {
+  const since = new Date(Date.now() - CORRECTION_LOOKBACK_DAYS * 86_400_000);
+  const rows = await prisma.slipDigitCorrection.findMany({
+    where: { villageId, createdAt: { gte: since } },
+    orderBy: { createdAt: 'desc' },
+    take: MAX_CORRECTION_ROWS,
+    select: { aiRead: true, corrected: true },
+  });
+  const counts = new Map<string, { aiRead: string; corrected: string; count: number; order: number }>();
+  rows.forEach((row, order) => {
+    const key = `${row.aiRead}\u0000${row.corrected}`;
+    const existing = counts.get(key);
+    if (existing) existing.count += 1;
+    else counts.set(key, { ...row, count: 1, order });
+  });
+  return [...counts.values()]
+    .sort((a, b) => b.count - a.count || a.order - b.order)
+    .slice(0, limit)
+    .map(({ aiRead, corrected, count }) => ({ aiRead, corrected, count }));
+}
+
+const USUAL_LOOKBACK_DAYS = 21;
+const USUAL_MIN_SAMPLES = 3;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Each farmer's usual milk per shift: the median of the previous 3 weeks'
+ * entries before `date`, or null with fewer than 3 days to go on. Lets a
+ * scanned number far from normal (४ read as 8 doubles it) be flagged.
+ */
+export async function getUsualQuantities(villageId: string, date: string, userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (user?.role === 'delivery_agent') {
+    const assigned = await getAgentAssignedVillageSessionSet(userId);
+    if (!assigned.has(villageSessionKey(villageId, 'morning')) && !assigned.has(villageSessionKey(villageId, 'evening'))) {
+      throw new ValidationError('You can only see villages assigned to your collection route');
+    }
+  }
+
+  const entries = await prisma.milkCollection.findMany({
+    where: {
+      villageId,
+      collectionDate: { gte: new Date(addDays(date, -USUAL_LOOKBACK_DAYS)), lt: new Date(date) },
+      quantity: { gt: 0 },
+    },
+    select: { farmerId: true, deliverySession: true, quantity: true },
+  });
+
+  const byFarmer = new Map<string, { morning: number[]; evening: number[] }>();
+  for (const entry of entries) {
+    const slot = byFarmer.get(entry.farmerId) ?? { morning: [], evening: [] };
+    slot[entry.deliverySession as 'morning' | 'evening'].push(Number(entry.quantity));
+    byFarmer.set(entry.farmerId, slot);
+  }
+
+  const usual = (values: number[]) => (values.length >= USUAL_MIN_SAMPLES ? Number(median(values).toFixed(3)) : null);
+  return {
+    items: [...byFarmer.entries()].map(([farmerId, slot]) => ({
+      farmerId,
+      morning: usual(slot.morning),
+      evening: usual(slot.evening),
+    })),
   };
 }

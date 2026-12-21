@@ -20,9 +20,11 @@ import {
   deleteSlipBatch,
 } from '@/lib/slips/offlineDb';
 import { scanSlipToEntries } from '@/lib/slips/cloudOcr';
-import { prepareSlipImage } from '@/lib/slips/slipImage';
+import { photoProblem, prepareSlipImage, type PreparedSlip } from '@/lib/slips/slipImage';
 import { syncBatch, listUnsavedBatches } from '@/lib/slips/syncEngine';
 import { pickResumableBatch } from '@/lib/slips/drafts';
+import { flagUnusualQuantities, usualFor, type UsualQuantity } from '@/lib/slips/plausibility';
+import { api } from '@/lib/api';
 import type { FarmerRosterEntry, SlipBatch, SlipEntry, SlipNumerals } from '@/lib/slips/types';
 
 type DeliverySession = 'morning' | 'evening';
@@ -43,7 +45,7 @@ interface IngestAiModalProps {
   onRecorded: () => void;
 }
 
-type Step = 'capture' | 'crop' | 'processing' | 'review';
+type Step = 'capture' | 'crop' | 'processing' | 'quality' | 'review';
 
 function defaultSession(): DeliverySession {
   return new Date().getHours() < 14 ? 'morning' : 'evening';
@@ -93,6 +95,30 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   // review list while the remaining failed rows are fixed and retried.
   const [savedInBatch, setSavedInBatch] = useState(0);
   const [scanImageUrl, setScanImageUrl] = useState<string | null>(null);
+  const [qualityCheck, setQualityCheck] = useState<{
+    problem: 'blurry' | 'dark';
+    prepared: { cleaned: Blob; strips: Blob[] };
+    previewUrl: string;
+  } | null>(null);
+
+  // Each farmer's usual milk, to flag a scanned number far from normal.
+  // Fetched once per village and day; a scan waits for it if still loading.
+  const [usual, setUsual] = useState<UsualQuantity[]>([]);
+  const usualRequest = useRef<Promise<UsualQuantity[]>>(Promise.resolve([]));
+  useEffect(() => {
+    let cancelled = false;
+    const request = api
+      .get<{ items: UsualQuantity[] }>(`/api/v1/milk-collections/usual-quantities?villageId=${villageId}&date=${date}`)
+      .then((r) => r.items)
+      .catch(() => [] as UsualQuantity[]);
+    usualRequest.current = request;
+    request.then((items) => {
+      if (!cancelled) setUsual(items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [villageId, date]);
 
   // The slip kept on the device while it is unfinished: the photo being
   // cropped ('capturing') or the rows being reviewed ('needs_review').
@@ -249,12 +275,42 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     // Clean the photo up and cut a tall slip into strips before upload —
     // see lib/slips/slipImage.ts. Falls back to the plain crop if this
     // device's canvas can't do it.
-    let prepared: { cleaned: Blob; strips: Blob[] };
+    let prepared: Pick<PreparedSlip, 'cleaned' | 'strips'> & { quality?: PreparedSlip['quality'] };
     try {
       prepared = await prepareSlipImage(croppedBlob);
     } catch {
       prepared = { cleaned: croppedBlob, strips: [croppedBlob] };
     }
+
+    // A blurry or dark photo wastes credit and comes back full of misread
+    // digits — offer a retake before sending it.
+    const problem = prepared.quality ? photoProblem(prepared.quality) : null;
+    if (problem) {
+      setQualityCheck({ problem, prepared, previewUrl: URL.createObjectURL(prepared.cleaned) });
+      setStep('quality');
+      return;
+    }
+    await scanPrepared(prepared);
+  }
+
+  function retakePhoto() {
+    if (qualityCheck) URL.revokeObjectURL(qualityCheck.previewUrl);
+    setQualityCheck(null);
+    discardDraft();
+    setPendingFile(null);
+    setStep('capture');
+  }
+
+  async function readAnyway() {
+    if (!qualityCheck) return;
+    const { prepared, previewUrl } = qualityCheck;
+    URL.revokeObjectURL(previewUrl);
+    setQualityCheck(null);
+    setStep('processing');
+    await scanPrepared(prepared);
+  }
+
+  async function scanPrepared(prepared: { cleaned: Blob; strips: Blob[] }) {
     setStripCount(prepared.strips.length);
 
     // Reuses the kept photo's record, which this scan replaces.
@@ -276,7 +332,11 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     setSavedInBatch(0);
 
     try {
-      const newEntries = await scanSlipToEntries(prepared.strips, batchId, roster, villageId, numerals);
+      const [scanned, usualNow] = await Promise.all([
+        scanSlipToEntries(prepared.strips, batchId, roster, villageId, numerals),
+        usualRequest.current,
+      ]);
+      const newEntries = flagUnusualQuantities(scanned, usualNow, session);
       await putSlipEntries(newEntries);
       await updateSlipBatch(batchId, { status: 'needs_review' });
       setEntries(newEntries);
@@ -479,6 +539,29 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
         />
       )}
 
+      {step === 'quality' && qualityCheck && (
+        <div className="space-y-4">
+          <div className="flex items-start gap-2 rounded-lg border border-warning-200 bg-warning-50 p-3 text-sm text-warning-800">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <p>
+              {qualityCheck.problem === 'dark'
+                ? 'This photo is too dark to read the numbers reliably. Retake it in better light, or with the flash on.'
+                : 'This photo looks blurry, so digits are likely to be misread. Hold the phone steady, tap the slip to focus, and retake it.'}
+            </p>
+          </div>
+          <img src={qualityCheck.previewUrl} alt="The photo that was checked" className="max-h-[45vh] w-full rounded border border-neutral-200 object-contain bg-white" />
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={readAnyway}>
+              Read it anyway
+            </Button>
+            <Button type="button" onClick={retakePhoto}>
+              <Camera className="h-4 w-4" />
+              Retake photo
+            </Button>
+          </div>
+        </div>
+      )}
+
       {step === 'processing' && (
         <div className="flex items-center gap-3 py-10 justify-center">
           <Spinner size="sm" />
@@ -549,6 +632,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
                 roster={roster}
                 villageId={villageId}
                 isDuplicateFarmer={!!entry.verified_farmer_id && (farmerIdCounts.get(entry.verified_farmer_id) ?? 0) > 1}
+                usualQuantity={usualFor(usual, entry.verified_farmer_id, session)}
                 onChange={handleEntryChange}
               />
             ))}

@@ -41,6 +41,8 @@ async function syncEntry(batch: SlipBatch, entry: SlipEntry): Promise<boolean> {
 
   // Lets the server learn the farmer's Hindi name from the slip if it has none.
   const slipName = slipNameForServer(entry.raw_ocr.rawName);
+  // What the AI read, so the server can remember a digit the person corrected.
+  const aiWhole = entry.raw_ocr.source === 'cloud' ? entry.raw_ocr.rawWhole.trim().slice(0, 20) : '';
   const result = await api.post<MilkCollectionResponse>('/api/milk-collections', {
     villageId: batch.villageId,
     farmerId: entry.verified_farmer_id,
@@ -49,6 +51,7 @@ async function syncEntry(batch: SlipBatch, entry: SlipEntry): Promise<boolean> {
     quantity: entry.verified_total,
     notes: `Slip ingest · batch ${batch.id} · row ${entry.rowIndex + 1}`,
     ...(slipName ? { slipName } : {}),
+    ...(aiWhole ? { aiWhole } : {}),
   });
 
   await updateSlipEntry(entry.id, {

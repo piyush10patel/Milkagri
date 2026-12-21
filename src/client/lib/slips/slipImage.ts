@@ -159,6 +159,7 @@ export interface PreparedSlip {
   cleaned: Blob;
   /** What is uploaded: the cleaned slip, cut into strips if it is tall. */
   strips: Blob[];
+  quality: PhotoQuality;
 }
 
 /** Cleans up a cropped slip photo and cuts it into strips for upload. */
@@ -233,5 +234,73 @@ export async function prepareSlipImage(cropped: Blob): Promise<PreparedSlip> {
   }
 
   const cleaned = await toBlob(canvas, 0.85);
-  return { cleaned, strips };
+  let paper = 0;
+  for (let i = 0; i < background.length; i++) paper += background[i];
+  const quality: PhotoQuality = {
+    sharpness: edgeSharpness(cleanedGray, width, height),
+    paperBrightness: Math.round(paper / Math.max(1, background.length)),
+  };
+  return { cleaned, strips, quality };
+}
+
+/** How usable a slip photo is, measured on the cleaned-up image. */
+export interface PhotoQuality {
+  /** Strength of the sharpest ink edges (0-510); a blurred photo has only soft edges. */
+  sharpness: number;
+  /** Average paper brightness before clean-up (0-255); low means a dark photo. */
+  paperBrightness: number;
+}
+
+const QUALITY_WIDTH = 800;
+
+/**
+ * Edge strength of the sharpest 0.5% of pixels, at a fixed ~800px width so
+ * the camera's resolution doesn't matter. Taken from the strongest edges
+ * only, so a slip with little writing isn't mistaken for a blurry one.
+ */
+export function edgeSharpness(gray: ArrayLike<number>, width: number, height: number): number {
+  const f = Math.max(1, Math.round(width / QUALITY_WIDTH));
+  const w = Math.floor(width / f);
+  const h = Math.floor(height / f);
+  if (w < 3 || h < 3) return 0;
+
+  const pooled = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let dy = 0; dy < f; dy++) {
+        const row = (y * f + dy) * width + x * f;
+        for (let dx = 0; dx < f; dx++) sum += gray[row + dx];
+      }
+      pooled[y * w + x] = sum / (f * f);
+    }
+  }
+
+  const histogram = new Uint32Array(511);
+  let n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const g = Math.abs(pooled[i + 1] - pooled[i - 1]) + Math.abs(pooled[i + w] - pooled[i - w]);
+      histogram[Math.min(510, Math.round(g))]++;
+      n++;
+    }
+  }
+  let seen = 0;
+  for (let v = 510; v >= 0; v--) {
+    seen += histogram[v];
+    if (seen >= n * 0.005) return v;
+  }
+  return 0;
+}
+
+// Measured on synthetic handwriting: sharp ~420-470, slightly soft 130-260,
+// clearly blurred 75-95, badly blurred under 50. Only clearly unreadable photos warn.
+export const MIN_SHARPNESS = 60;
+export const MIN_PAPER_BRIGHTNESS = 60;
+
+export function photoProblem(quality: PhotoQuality): 'blurry' | 'dark' | null {
+  if (quality.paperBrightness < MIN_PAPER_BRIGHTNESS) return 'dark';
+  if (quality.sharpness < MIN_SHARPNESS) return 'blurry';
+  return null;
 }

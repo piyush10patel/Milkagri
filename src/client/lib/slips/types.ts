@@ -112,7 +112,8 @@ export type AnomalyFlag =
   | 'duplicate_farmer_in_batch'
   | 'slip_total_mismatch'
   | 'english_digits_on_hindi_slip'
-  | 'second_reading_differs';
+  | 'second_reading_differs'
+  | 'unusual_quantity';
 
 /** Which digits a slip's quantities are written in. */
 export type SlipNumerals = 'hindi' | 'english';

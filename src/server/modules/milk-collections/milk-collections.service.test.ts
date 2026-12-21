@@ -26,6 +26,8 @@ const mockMilkCollectionDeleteMany = vi.fn();
 const mockSubmissionFindMany = vi.fn();
 const mockSubmissionUpsert = vi.fn();
 const mockVillageFindUnique = vi.fn();
+const mockCorrectionCreate = vi.fn();
+const mockCorrectionFindMany = vi.fn();
 
 vi.mock('../../index.js', () => ({
   prisma: {
@@ -42,6 +44,10 @@ vi.mock('../../index.js', () => ({
       upsert: (...args: any[]) => mockMilkCollectionUpsert(...args),
       groupBy: (...args: any[]) => mockMilkCollectionGroupBy(...args),
       deleteMany: (...args: any[]) => mockMilkCollectionDeleteMany(...args),
+    },
+    slipDigitCorrection: {
+      create: (...args: any[]) => mockCorrectionCreate(...args),
+      findMany: (...args: any[]) => mockCorrectionFindMany(...args),
     },
     milkCollectionSubmission: {
       findMany: (...args: any[]) => mockSubmissionFindMany(...args),
@@ -80,6 +86,9 @@ import {
   firstOpenCollectionDate,
   getAgentCollectionDashboard,
   getBillingCollections,
+  digitCorrectionFrom,
+  getRecentDigitCorrections,
+  getUsualQuantities,
   isCollectionDateLocked,
   submitMilkCollection,
   getMilkCollectionSummary,
@@ -614,5 +623,109 @@ describe('submitMilkCollection', () => {
     mockMilkCollectionRouteStopFindMany.mockResolvedValue([]);
     await expect(submitMilkCollection(input, 'agent-1')).rejects.toThrow();
     expect(mockSubmissionUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('learning from corrected slip digits', () => {
+  it('counts only a real misread of the whole litres', () => {
+    expect(digitCorrectionFrom('८', 7.25)).toEqual({ aiRead: '८', corrected: '7' });
+    expect(digitCorrectionFrom('8', 4)).toEqual({ aiRead: '8', corrected: '4' });
+    expect(digitCorrectionFrom('४', 4.5)).toBeNull(); // read right; only the tally changed
+    expect(digitCorrectionFrom('', 4)).toBeNull(); // nothing was read
+    expect(digitCorrectionFrom(undefined, 4)).toBeNull(); // typed by hand, not scanned
+  });
+
+  it('remembers the correction once the entry is saved', async () => {
+    mockUserFindUnique.mockResolvedValue({ role: 'admin' });
+    mockFarmerFindUnique.mockResolvedValue({
+      id: 'farmer-1',
+      name: 'Asha',
+      nameHi: 'आशा',
+      villageId: 'village-1',
+      isActive: true,
+      village: { id: 'village-1', isActive: true },
+    });
+    mockMilkCollectionUpsert.mockResolvedValue({ id: 'collection-1' });
+    mockCorrectionCreate.mockResolvedValue({});
+
+    await saveMilkCollection(
+      { villageId: 'village-1', farmerId: 'farmer-1', collectionDate: '2026-06-04', deliverySession: 'morning', quantity: 7, aiWhole: '८' },
+      'admin-1',
+    );
+    expect(mockCorrectionCreate).toHaveBeenCalledWith({ data: { villageId: 'village-1', aiRead: '८', corrected: '7' } });
+    expect(mockMilkCollectionUpsert.mock.invocationCallOrder[0]).toBeLessThan(mockCorrectionCreate.mock.invocationCallOrder[0]);
+  });
+
+  it('never fails a save because the correction could not be stored', async () => {
+    mockUserFindUnique.mockResolvedValue({ role: 'admin' });
+    mockFarmerFindUnique.mockResolvedValue({
+      id: 'farmer-1',
+      name: 'Asha',
+      nameHi: 'आशा',
+      villageId: 'village-1',
+      isActive: true,
+      village: { id: 'village-1', isActive: true },
+    });
+    mockMilkCollectionUpsert.mockResolvedValue({ id: 'collection-1' });
+    mockCorrectionCreate.mockRejectedValue(new Error('db down'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(
+      saveMilkCollection(
+        { villageId: 'village-1', farmerId: 'farmer-1', collectionDate: '2026-06-04', deliverySession: 'morning', quantity: 7, aiWhole: '८' },
+        'admin-1',
+      ),
+    ).resolves.toMatchObject({ id: 'collection-1' });
+    warn.mockRestore();
+  });
+
+  it("summarises the village's most frequent recent corrections", async () => {
+    mockCorrectionFindMany.mockResolvedValue([
+      { aiRead: '८', corrected: '7' },
+      { aiRead: '२', corrected: '8' },
+      { aiRead: '८', corrected: '7' },
+      { aiRead: '८', corrected: '7' },
+      { aiRead: '२', corrected: '8' },
+      { aiRead: '9', corrected: '1' },
+    ]);
+    expect(await getRecentDigitCorrections('village-1')).toEqual([
+      { aiRead: '८', corrected: '7', count: 3 },
+      { aiRead: '२', corrected: '8', count: 2 },
+      { aiRead: '9', corrected: '1', count: 1 },
+    ]);
+    expect(mockCorrectionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ villageId: 'village-1' }) }));
+  });
+});
+
+describe('getUsualQuantities', () => {
+  const entry = (farmerId: string, deliverySession: string, quantity: number) => ({ farmerId, deliverySession, quantity: new Prisma.Decimal(quantity) });
+
+  it("gives each farmer's median milk per shift over the previous 3 weeks", async () => {
+    mockUserFindUnique.mockResolvedValue({ role: 'admin' });
+    mockMilkCollectionFindMany.mockResolvedValue([
+      entry('f1', 'morning', 4),
+      entry('f1', 'morning', 4.5),
+      entry('f1', 'morning', 12), // one odd day doesn't move the median
+      entry('f1', 'evening', 3),
+      entry('f1', 'evening', 3), // only 2 evenings: too little to go on
+    ]);
+
+    const result = await getUsualQuantities('village-1', '2026-06-04', 'admin-1');
+    expect(result.items).toEqual([{ farmerId: 'f1', morning: 4.5, evening: null }]);
+    expect(mockMilkCollectionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          villageId: 'village-1',
+          collectionDate: { gte: new Date('2026-05-14'), lt: new Date('2026-06-04') },
+          quantity: { gt: 0 },
+        },
+      }),
+    );
+  });
+
+  it("refuses an agent asking about a village that isn't theirs", async () => {
+    mockUserFindUnique.mockResolvedValue({ role: 'delivery_agent' });
+    mockMilkCollectionRouteStopFindMany.mockResolvedValue([{ villageId: 'other-village', deliverySession: 'morning' }]);
+    await expect(getUsualQuantities('village-1', '2026-06-04', 'agent-1')).rejects.toThrow(/assigned/);
   });
 });

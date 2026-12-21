@@ -6,6 +6,7 @@
 
 import { AppError } from '../../lib/errors.js';
 import { HINDI_DIGIT_KEY_PNG_BASE64 } from './hindiDigitKey.js';
+import { digitValue, toDevanagariDigits } from '../../lib/devanagariDigits.js';
 import type { CloudOcrStatus, CloudSlipResult, CloudSlipRow } from './slips.types.js';
 
 const TOGETHER_URL = 'https://api.together.xyz/v1/chat/completions';
@@ -96,9 +97,37 @@ export function sanitizeFarmerNames(input: unknown): string[] {
   return [...names];
 }
 
-export function buildPrompt(farmerNames: string[], numerals: SlipNumerals = 'hindi'): string {
-  if (farmerNames.length === 0) return `${systemPrompt(numerals)}\n\n"match": always "".\n\n${OUTPUT_FORMAT}`;
-  return `${systemPrompt(numerals)}
+/** A digit misread on this village's earlier slips and corrected by a person. */
+export interface DigitCorrection {
+  /** What was read, as written (e.g. "८"). */
+  aiRead: string;
+  /** What the slip actually said, in English digits (e.g. "7"). */
+  corrected: string;
+  count: number;
+}
+
+export const MAX_CORRECTION_HINTS = 8;
+
+/**
+ * The village's recent corrections, so the model looks twice at the digits
+ * this writer's hand makes it misread. Empty when there are none.
+ */
+export function correctionsSection(corrections: DigitCorrection[], numerals: SlipNumerals): string {
+  if (corrections.length === 0) return '';
+  const lines = corrections.slice(0, MAX_CORRECTION_HINTS).map((c) => {
+    const actual = numerals === 'hindi' ? `${toDevanagariDigits(c.corrected)} (${c.corrected})` : c.corrected;
+    return `- read as "${c.aiRead}", but the slip said ${actual}${c.count > 1 ? ` — ${c.count} times` : ''}`;
+  });
+  return `
+
+Mistakes corrected on this village's earlier slips. The same person writes these slips, so expect the same shapes — look twice before writing these digits:
+${lines.join('\n')}`;
+}
+
+export function buildPrompt(farmerNames: string[], numerals: SlipNumerals = 'hindi', corrections: DigitCorrection[] = []): string {
+  const base = `${systemPrompt(numerals)}${correctionsSection(corrections, numerals)}`;
+  if (farmerNames.length === 0) return `${base}\n\n"match": always "".\n\n${OUTPUT_FORMAT}`;
+  return `${base}
 
 "match": which registered farmer (list below) the row is, copied character-for-character from the list. The list is usually in English while the slip is in Hindi: "रामलाल" on the slip is "Ramlal" in the list. Compare how the names sound, not their script or spelling. Use "" when the row is not clearly one of them — never guess. The list may also help you decipher a hard-to-read name, but "name" must still be what is written. Do not add a row for a listed farmer who is not on the slip.
 
@@ -164,6 +193,7 @@ export interface SlipRequestOptions {
   farmerNames?: string[];
   numerals?: SlipNumerals;
   part?: SlipPart;
+  corrections?: DigitCorrection[];
 }
 
 const DIGIT_KEY_NOTE =
@@ -194,7 +224,7 @@ export function buildRequestBody(
     response_format: { type: 'json_schema', json_schema: { name: 'slip_rows', schema: SLIP_SCHEMA } },
     ...reasoningParams(),
     messages: [
-      { role: 'system', content: buildPrompt(options.farmerNames ?? [], numerals) },
+      { role: 'system', content: buildPrompt(options.farmerNames ?? [], numerals, options.corrections ?? []) },
       { role: 'user', content: userContent(buildImageNote(options.part), mimeType, imageBase64, numerals) },
     ],
   };
@@ -216,7 +246,7 @@ const CHECK_SCHEMA = {
   required: ['rows'],
 };
 
-export function buildCheckPrompt(numerals: SlipNumerals): string {
+export function buildCheckPrompt(numerals: SlipNumerals, corrections: DigitCorrection[] = []): string {
   return `You double-check the numbers on a photo of a hand-written milk-collection slip from an Indian village dairy. Ignore the names: read ONLY the quantity columns, digit by digit. A wrong digit means a farmer is paid wrongly.
 
 Each row is one farmer: a name, then the whole number of litres, then 0-3 short vertical tally strokes (each a quarter litre).
@@ -226,7 +256,7 @@ For every farmer row, top to bottom — every row that has a name or a quantity,
 - "tally": one "|" per tally stroke. Empty string if none.
 Never skip a row, never add one, never compute or total anything. Skip headings, totals, dates and signatures.
 
-${numerals === 'hindi' ? HINDI_DIGITS_GUIDE : ENGLISH_DIGITS_GUIDE}
+${numerals === 'hindi' ? HINDI_DIGITS_GUIDE : ENGLISH_DIGITS_GUIDE}${correctionsSection(corrections, numerals)}
 
 Respond with only JSON in this shape: {"rows":[{"whole":"...","tally":"..."}]}`;
 }
@@ -245,25 +275,13 @@ export function buildCheckRequestBody(
     response_format: { type: 'json_schema', json_schema: { name: 'slip_quantities', schema: CHECK_SCHEMA } },
     ...reasoningParams(),
     messages: [
-      { role: 'system', content: buildCheckPrompt(numerals) },
+      { role: 'system', content: buildCheckPrompt(numerals, options.corrections ?? []) },
       { role: 'user', content: userContent(buildImageNote(options.part), mimeType, imageBase64, numerals) },
     ],
   };
 }
 
-const DEVANAGARI_DIGITS = '०१२३४५६७८९';
-
-/** Digits only, Hindi converted to English, so two readings can be compared by value. */
-export function digitValue(text: string): string {
-  return [...text]
-    .map((ch) => {
-      const i = DEVANAGARI_DIGITS.indexOf(ch);
-      return i >= 0 ? String(i) : ch;
-    })
-    .join('')
-    .replace(/\s+/g, '')
-    .replace(/^0+(?=\d)/, '');
-}
+export { digitValue };
 
 function strokeCount(tally: string): number {
   return [...tally].filter((ch) => ch === '|' || ch === '।' || ch === 'l' || ch === 'I').length + 2 * [...tally].filter((ch) => ch === '॥').length;
@@ -442,7 +460,7 @@ async function readSlipImage(
  */
 export async function analyzeSlipImages(
   images: SlipImage[],
-  options: { farmerNames?: string[]; numerals?: SlipNumerals } = {},
+  options: { farmerNames?: string[]; numerals?: SlipNumerals; corrections?: DigitCorrection[] } = {},
 ): Promise<CloudSlipResult> {
   const apiKey = process.env.TOGETHER_API_KEY?.trim();
   if (!apiKey) {

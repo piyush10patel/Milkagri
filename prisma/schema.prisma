@@ -545,6 +545,7 @@ model Village {
   milkCollections       MilkCollection[]
   individualCollections VillageIndividualCollection[]
   collectionSubmissions MilkCollectionSubmission[]
+  slipDigitCorrections  SlipDigitCorrection[]
   vehicleLoads          MilkVehicleLoad[]
   collectionRouteStops  MilkCollectionRouteStop[]
 
@@ -640,6 +641,24 @@ model MilkCollectionSubmission {
   @@unique([villageId, collectionDate, deliverySession], map: "uq_milk_collection_submission")
   @@index([collectionDate], map: "idx_milk_collection_submission_date")
   @@map("milk_collection_submissions")
+}
+
+/// A digit the AI misread on a village's slip and a person corrected before
+/// recording. Recent ones are shown to the AI on that village's next slips,
+/// since the same writer tends to write the same digit the same way.
+model SlipDigitCorrection {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  villageId String   @map("village_id") @db.Uuid
+  /// What the AI read in the whole-litres column, as written (e.g. "८").
+  aiRead    String   @map("ai_read") @db.VarChar(20)
+  /// The whole litres actually recorded, in English digits (e.g. "7").
+  corrected String   @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  village Village @relation(fields: [villageId], references: [id], onDelete: Cascade)
+
+  @@index([villageId, createdAt], map: "idx_slip_digit_corrections_village_created")
+  @@map("slip_digit_corrections")
 }
 
 model VillageIndividualCollection {

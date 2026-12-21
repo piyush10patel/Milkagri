@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { chooseCuts, flattenAndStretch, MAX_STRIPS } from './slipImage';
+import { chooseCuts, edgeSharpness, flattenAndStretch, MAX_STRIPS, MIN_SHARPNESS, photoProblem } from './slipImage';
 
 describe('flattenAndStretch', () => {
   it('turns shadowed paper white while keeping ink dark', () => {
@@ -77,5 +77,56 @@ describe('chooseCuts', () => {
   it('never makes more strips than the server accepts', () => {
     const cuts = chooseCuts(slipProfile(400, 40, 20, 500), 500, 500);
     expect(cuts.length + 1).toBeLessThanOrEqual(MAX_STRIPS);
+  });
+});
+
+describe('photo quality', () => {
+  // A small page with crisp dark strokes on white paper.
+  function page(width: number, height: number): Float32Array {
+    const img = new Float32Array(width * height).fill(255);
+    for (let line = 20; line < height - 20; line += 40) {
+      for (let x = 30; x < width - 30; x++) {
+        for (let t = 0; t < 3; t++) img[(line + Math.round(8 * Math.sin(x / 6)) + t) * width + x] = 20;
+      }
+    }
+    return img;
+  }
+
+  function boxBlur(img: Float32Array, width: number, height: number, r: number): Float32Array {
+    let src = img;
+    for (let pass = 0; pass < 3; pass++) {
+      const out = new Float32Array(src.length);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          let sum = 0;
+          let count = 0;
+          for (let dy = -r; dy <= r; dy++) {
+            for (let dx = -r; dx <= r; dx++) {
+              const xx = x + dx;
+              const yy = y + dy;
+              if (xx >= 0 && yy >= 0 && xx < width && yy < height) {
+                sum += src[yy * width + xx];
+                count++;
+              }
+            }
+          }
+          out[y * width + x] = sum / count;
+        }
+      }
+      src = out;
+    }
+    return src;
+  }
+
+  it('passes a sharp photo and warns about a badly blurred one', () => {
+    const sharp = page(400, 300);
+    expect(edgeSharpness(sharp, 400, 300)).toBeGreaterThan(MIN_SHARPNESS * 3);
+    expect(edgeSharpness(boxBlur(sharp, 400, 300, 5), 400, 300)).toBeLessThan(MIN_SHARPNESS);
+  });
+
+  it('names the problem, darkness first', () => {
+    expect(photoProblem({ sharpness: 300, paperBrightness: 180 })).toBeNull();
+    expect(photoProblem({ sharpness: 20, paperBrightness: 180 })).toBe('blurry');
+    expect(photoProblem({ sharpness: 20, paperBrightness: 30 })).toBe('dark');
   });
 });

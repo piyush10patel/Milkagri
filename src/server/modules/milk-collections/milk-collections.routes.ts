@@ -13,6 +13,7 @@ import {
   milkCollectionDateQuerySchema,
   saveMilkCollectionSchema,
   submitMilkCollectionSchema,
+  usualQuantitiesQuerySchema,
   saveCollectionRouteStopsSchema,
   assignCollectionRouteAgentsSchema,
   agentCollectionDashboardQuerySchema,
@@ -38,6 +39,7 @@ router.get('/agent-dashboard', validate({ query: agentCollectionDashboardQuerySc
 router.get('/routes', authorize('milk_collection'), controller.listCollectionRoutes);
 router.get('/route-stops', authorize('milk_collection'), validate({ query: collectionRouteStopsQuerySchema }), controller.getCollectionRouteStops);
 router.get('/route-manifest', authorize('milk_collection'), validate({ query: collectionRouteManifestQuerySchema }), controller.getCollectionRouteManifest);
+router.get('/usual-quantities', authorizeRoleOrPermission('delivery_agent', 'milk_collection'), validate({ query: usualQuantitiesQuerySchema }), controller.getUsualQuantities);
 router.get('/farmer-report', authorize('milk_collection'), validate({ query: farmerMilkReportQuerySchema }), controller.getFarmerMilkReport);
 // Billing's review of collected milk (morning + evening combined) and its CSV export.
 router.get('/billing-review', authorize('billing'), validate({ query: billingCollectionsQuerySchema }), controller.getBillingReview);

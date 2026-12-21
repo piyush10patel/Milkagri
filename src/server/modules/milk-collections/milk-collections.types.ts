@@ -95,6 +95,9 @@ export const saveMilkCollectionSchema = z.object({
   // The name as written on a scanned slip; saved as the farmer's Hindi name
   // if they have none yet.
   slipName: z.string().trim().max(120, 'Slip name is too long').optional(),
+  // What the AI read in the whole-litres column of a scanned slip. When it
+  // differs from what is saved, the correction is remembered for the village.
+  aiWhole: z.string().trim().max(20, 'AI reading is too long').optional(),
 });
 
 export const saveVillageIndividualCollectionSchema = z.object({
@@ -168,3 +171,9 @@ export const submitMilkCollectionSchema = z.object({
   deliverySession: z.enum(['morning', 'evening']),
 });
 export type SubmitMilkCollectionInput = z.infer<typeof submitMilkCollectionSchema>;
+
+export const usualQuantitiesQuerySchema = z.object({
+  villageId: z.string().uuid('Invalid village ID'),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+});
+export type UsualQuantitiesQuery = z.infer<typeof usualQuantitiesQuerySchema>;
