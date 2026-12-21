@@ -1,14 +1,14 @@
 /**
- * App-wide live location sharing for field agents (delivery and collection),
- * like a rider app: once an agent is on duty, their phone reports its
- * position every few seconds while moving, from whichever page is open.
- * Fixes taken without signal are queued on the phone and sent when it's back.
+ * App-wide live location sharing for field agents (delivery and collection).
+ * Once a field agent has the app open, their phone reports its position every
+ * few seconds, from whichever page they are on — no switch, no status shown.
  *
- * A web app only runs while it's on screen, so while on duty the screen is
- * kept awake (Screen Wake Lock) and tracking picks up again the moment the
- * app comes back to the front.
+ * A web app only runs while it is on screen, so this sends locations only
+ * while the app is open and in the foreground. When the app is backgrounded,
+ * locked or closed, the phone pauses it and nothing is sent until it is
+ * opened again; fixes taken just before a short gap are buffered and sent on
+ * return. True background tracking (screen off) needs a native app.
  */
-import { useSyncExternalStore } from 'react';
 import { api, type ApiError } from '@/lib/api';
 import type { User } from '@/hooks/useAuth';
 import {
@@ -21,21 +21,8 @@ import {
   type QueuedPing,
 } from './trackingCore';
 
-export type TrackerStatus = 'off' | 'starting' | 'live' | 'denied' | 'unsupported' | 'error';
-
-export interface TrackerState {
-  onDuty: boolean;
-  status: TrackerStatus;
-  lastSentAt: number | null;
-  pending: number;
-  message: string;
-}
-
 const HEARTBEAT_MS = 30_000;
 const BATCH_SIZE = 50;
-
-let state: TrackerState = { onDuty: false, status: 'off', lastSentAt: null, pending: 0, message: '' };
-const listeners = new Set<() => void>();
 
 let userId: string | null = null;
 let queue: QueuedPing[] = [];
@@ -48,22 +35,7 @@ let wakeLock: { release: () => Promise<void> } | null = null;
 let flushing = false;
 let blocked = false;
 
-function setState(patch: Partial<TrackerState>) {
-  state = { ...state, ...patch };
-  listeners.forEach((listener) => listener());
-}
-
-const dutyKey = (id: string) => `milkagri:tracking:on-duty:${id}`;
 const queueKey = (id: string) => `milkagri:tracking:queue:${id}`;
-
-function readOnDuty(id: string): boolean {
-  try {
-    // On duty unless the agent switched it off themselves.
-    return localStorage.getItem(dutyKey(id)) !== 'false';
-  } catch {
-    return true;
-  }
-}
 
 function persistQueue() {
   if (!userId) return;
@@ -73,7 +45,6 @@ function persistQueue() {
   } catch {
     // Storage full or blocked — the queue still lives in memory.
   }
-  setState({ pending: queue.length });
 }
 
 function loadQueue(id: string): QueuedPing[] {
@@ -108,15 +79,11 @@ async function flush() {
           persistQueue();
           continue;
         }
-        if (status === 401 || status === 403) {
-          blocked = true;
-          setState({ status: 'error', message: 'Location sharing is not allowed for this account.' });
-        }
+        if (status === 401 || status === 403) blocked = true;
         return;
       }
       queue = queue.slice(batch.length);
       persistQueue();
-      setState({ lastSentAt: Date.now(), message: '' });
     }
   } finally {
     flushing = false;
@@ -142,7 +109,6 @@ function onPosition(position: GeolocationPosition) {
   }
   lastFix = fix;
 
-  if (state.status !== 'live') setState({ status: 'live', message: '' });
   if (!shouldSendFix(lastSent, fix)) return;
   lastSent = fix;
   queue = enqueuePing(queue, toPing(fix, context));
@@ -150,14 +116,9 @@ function onPosition(position: GeolocationPosition) {
   void flush();
 }
 
-function onPositionError(error: GeolocationPositionError) {
-  if (error.code === error.PERMISSION_DENIED) {
-    stopWatching();
-    setState({ status: 'denied', message: 'Location permission is off. Allow location for this app to share it.' });
-    return;
-  }
-  // Timeouts and lost signal are temporary — keep watching.
-  setState({ message: error.code === error.TIMEOUT ? 'Waiting for GPS signal…' : 'GPS signal lost. Retrying…' });
+function onPositionError() {
+  // Permission denied, timeout or lost signal — keep the watch alive; it
+  // recovers on its own once a fix is available again. Nothing is surfaced.
 }
 
 const GEO_OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 5_000, timeout: 30_000 };
@@ -180,7 +141,7 @@ async function keepScreenAwake() {
 }
 
 function onVisibilityChange() {
-  if (document.visibilityState !== 'visible' || !state.onDuty) return;
+  if (document.visibilityState !== 'visible') return;
   // The OS may have paused us in the background; catch up straight away.
   pollNow();
   void flush();
@@ -193,11 +154,7 @@ function onOnline() {
 
 function startWatching() {
   if (watchId !== null) return;
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    setState({ status: 'unsupported', message: 'This phone or browser cannot share location.' });
-    return;
-  }
-  setState({ status: 'starting', message: 'Finding your location…' });
+  if (typeof navigator === 'undefined' || !navigator.geolocation) return;
   watchId = navigator.geolocation.watchPosition(onPosition, onPositionError, GEO_OPTIONS);
   heartbeat = setInterval(() => {
     pollNow();
@@ -219,7 +176,10 @@ function stopWatching() {
   wakeLock = null;
 }
 
-/** Starts sharing for a signed-in field agent. Returns a stop function (sign-out, unmount). */
+/**
+ * Starts sharing for a signed-in field agent, automatically. Returns a stop
+ * function to call on sign-out or unmount.
+ */
 export function startAgentTracking(user: Pick<User, 'id' | 'role' | 'agentRoles'>): () => void {
   if (!isTrackedAgent(user)) return () => {};
   userId = user.id;
@@ -227,48 +187,17 @@ export function startAgentTracking(user: Pick<User, 'id' | 'role' | 'agentRoles'
   queue = loadQueue(user.id);
   lastSent = null;
   lastFix = null;
-  const onDuty = readOnDuty(user.id);
-  setState({ onDuty, status: 'off', pending: queue.length, message: '' });
-  if (onDuty) startWatching();
+  startWatching();
+  pollNow();
   void flush();
 
   return () => {
     stopWatching();
     userId = null;
-    setState({ onDuty: false, status: 'off', message: '' });
   };
-}
-
-/** The agent's own "On duty / Off duty" switch. */
-export function setOnDuty(onDuty: boolean) {
-  if (!userId) return;
-  try {
-    localStorage.setItem(dutyKey(userId), String(onDuty));
-  } catch {
-    // ignore
-  }
-  setState({ onDuty });
-  if (onDuty) {
-    blocked = false;
-    startWatching();
-    pollNow();
-  } else {
-    stopWatching();
-    lastSent = null;
-    setState({ status: 'off', message: '' });
-  }
 }
 
 /** Pages that know the agent's route and shift (e.g. deliveries) tag the pings with them. */
 export function setTrackingContext(next: { routeId?: string | null; deliverySession?: 'morning' | 'evening' | null }) {
   context = next;
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-export function useAgentTracking(): TrackerState {
-  return useSyncExternalStore(subscribe, () => state, () => state);
 }

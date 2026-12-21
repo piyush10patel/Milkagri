@@ -9,7 +9,6 @@ import { cn } from '@/lib/cn';
 import { startSyncEngine } from '@/lib/slips/syncEngine';
 import { pruneStaleDrafts } from '@/lib/slips/drafts';
 import { isTrackedAgent, startAgentTracking } from '@/lib/tracking/agentTracker';
-import DutyToggle from '@/components/DutyToggle';
 import { canAccessFeature, type AgentRole } from '@/lib/accessControl';
 import {
   LayoutDashboard,
@@ -173,8 +172,9 @@ export default function Layout() {
     pruneStaleDrafts().catch(() => {});
   }, []);
 
-  // Delivery and collection agents share their live location from every
-  // page while on duty, so the office can watch them move on Live GPS.
+  // Delivery and collection agents share their live location automatically
+  // from every page while the app is open, so the office can watch them move
+  // on Live GPS. There is no switch and no status shown to the agent.
   const trackedAgent = isTrackedAgent(user);
   useEffect(() => {
     if (!user || !trackedAgent) return;
@@ -273,7 +273,6 @@ export default function Layout() {
           </div>
 
           <div className="flex items-center gap-2">
-            {trackedAgent && <DutyToggle />}
             {canViewNotifications && <NotificationBell enabled={canViewNotifications} />}
 
             {/* User menu */}
