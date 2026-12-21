@@ -1,17 +1,25 @@
-// Copies the tesseract.js worker + WASM core (already present in
-// node_modules once `npm install` has run) into src/client/public/ocr/.
-// These two files are deterministic build artifacts of an existing
-// dependency, so copying them needs no manual judgment — unlike
-// hin.traineddata, which must be fetched separately (see ocr/README.md).
+// Assembles the offline OCR pack in src/client/public/ocr/ (gitignored):
+//  - copies the tesseract.js worker + WASM core from node_modules
+//  - downloads the Hindi and English trained models if missing, pinned to a
+//    tessdata_fast release and checked against known SHA-256 hashes
+// Runs automatically before every client build, so deploys always ship a
+// complete pack. Fails the build rather than ship a broken OCR pack.
 // Usage: node scripts/setup-ocr-assets.js
 
-import { copyFileSync, mkdirSync, existsSync } from 'fs';
+import { copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync, renameSync } from 'fs';
+import { createHash } from 'crypto';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, '..');
 const outDir = resolve(root, 'src/client/public/ocr');
+
+const TESSDATA_RELEASE = 'https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0';
+const MODELS = {
+  hin: '4c73ffc59d497c186b19d1e90f5d721d678ea6b2e277b719bee4e2af12271825',
+  eng: '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2',
+};
 
 mkdirSync(outDir, { recursive: true });
 
@@ -39,9 +47,31 @@ for (const { from, to } of files) {
   console.log(`Copied ${to}`);
 }
 
-const traineddataPath = resolve(outDir, 'hin.traineddata');
-if (!existsSync(traineddataPath)) {
-  console.log('\nStill needed: hin.traineddata — see src/client/public/ocr/README.md for the download command.');
-} else {
-  console.log('\nhin.traineddata already present — OCR pack is complete.');
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+for (const [lang, expectedHash] of Object.entries(MODELS)) {
+  const target = resolve(outDir, `${lang}.traineddata`);
+  if (existsSync(target) && sha256(readFileSync(target)) === expectedHash) {
+    console.log(`${lang}.traineddata already present`);
+    continue;
+  }
+
+  const url = `${TESSDATA_RELEASE}/${lang}.traineddata`;
+  console.log(`Downloading ${url}`);
+  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+  if (!response.ok) {
+    console.error(`Failed to download ${url} (${response.status})`);
+    process.exit(1);
+  }
+  const data = Buffer.from(await response.arrayBuffer());
+  const actualHash = sha256(data);
+  if (actualHash !== expectedHash) {
+    console.error(`Checksum mismatch for ${lang}.traineddata: expected ${expectedHash}, got ${actualHash}`);
+    process.exit(1);
+  }
+  writeFileSync(`${target}.tmp`, data);
+  renameSync(`${target}.tmp`, target);
+  console.log(`Saved ${target}`);
 }
+
+console.log('\nOCR pack is complete.');

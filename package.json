@@ -8,7 +8,7 @@
   "scripts": {
     "dev:server": "node --env-file=.env --import tsx src/server/index.ts",
     "dev:client": "vite --config src/client/vite.config.ts",
-    "build:client": "vite build --config src/client/vite.config.ts",
+    "build:client": "node scripts/setup-ocr-assets.js && vite build --config src/client/vite.config.ts",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:client && npm run build:server",
     "start": "node dist/server/index.js",
