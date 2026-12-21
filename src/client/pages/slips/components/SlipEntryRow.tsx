@@ -17,6 +17,7 @@ const FLAG_LABELS: Record<AnomalyFlag, string> = {
   unmatched_farmer: 'No farmer matched',
   duplicate_farmer_in_batch: 'Duplicate farmer on this slip',
   slip_total_mismatch: "Doesn't match slip total",
+  english_digits_on_hindi_slip: 'Check the number — AI read English digits',
 };
 
 interface SlipEntryRowProps {

@@ -12,8 +12,9 @@ import { CropRotateCanvas } from '@/pages/slips/components/CropRotateCanvas';
 import { SlipEntryRow } from '@/pages/slips/components/SlipEntryRow';
 import { putSlipBatch, updateSlipBatch, putSlipEntries, enqueueSync, listEntriesForBatch } from '@/lib/slips/offlineDb';
 import { scanSlipToEntries } from '@/lib/slips/cloudOcr';
+import { prepareSlipImage } from '@/lib/slips/slipImage';
 import { syncBatch, listUnsavedBatches } from '@/lib/slips/syncEngine';
-import type { FarmerRosterEntry, SlipBatch, SlipEntry } from '@/lib/slips/types';
+import type { FarmerRosterEntry, SlipBatch, SlipEntry, SlipNumerals } from '@/lib/slips/types';
 
 type DeliverySession = 'morning' | 'evening';
 
@@ -39,6 +40,16 @@ function defaultSession(): DeliverySession {
   return new Date().getHours() < 14 ? 'morning' : 'evening';
 }
 
+const NUMERALS_KEY = 'slip-numerals';
+
+function savedNumerals(): SlipNumerals {
+  try {
+    return localStorage.getItem(NUMERALS_KEY) === 'english' ? 'english' : 'hindi';
+  } catch {
+    return 'hindi';
+  }
+}
+
 /**
  * The "Ingest AI" flow for one village: photograph a slip, let the AI read
  * it and match rows to this village's farmers, let the user fix anything
@@ -52,6 +63,17 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   const isOnline = useOnlineStatus();
 
   const [session, setSession] = useState<DeliverySession>(defaultSession());
+  const [numerals, setNumerals] = useState<SlipNumerals>(savedNumerals);
+  const [stripCount, setStripCount] = useState(0);
+
+  function changeNumerals(value: SlipNumerals) {
+    setNumerals(value);
+    try {
+      localStorage.setItem(NUMERALS_KEY, value);
+    } catch {
+      // Private mode etc. — the choice still applies for this visit.
+    }
+  }
   const [step, setStep] = useState<Step>('capture');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [batch, setBatch] = useState<SlipBatch | null>(null);
@@ -124,6 +146,17 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   async function handleCropConfirm(croppedBlob: Blob) {
     setStep('processing');
 
+    // Clean the photo up and cut a tall slip into strips before upload —
+    // see lib/slips/slipImage.ts. Falls back to the plain crop if this
+    // device's canvas can't do it.
+    let prepared: { cleaned: Blob; strips: Blob[] };
+    try {
+      prepared = await prepareSlipImage(croppedBlob);
+    } catch {
+      prepared = { cleaned: croppedBlob, strips: [croppedBlob] };
+    }
+    setStripCount(prepared.strips.length);
+
     const batchId = uuidv4();
     const newBatch: SlipBatch = {
       id: batchId,
@@ -131,7 +164,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       villageName,
       collectionDate: date,
       deliverySession: session,
-      imageBlob: croppedBlob,
+      imageBlob: prepared.cleaned,
       status: 'ocr_pending',
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -141,7 +174,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     setSavedInBatch(0);
 
     try {
-      const newEntries = await scanSlipToEntries(croppedBlob, batchId, roster, villageId);
+      const newEntries = await scanSlipToEntries(prepared.strips, batchId, roster, villageId, numerals);
       await putSlipEntries(newEntries);
       await updateSlipBatch(batchId, { status: 'needs_review' });
       setEntries(newEntries);
@@ -277,6 +310,16 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
           ))}
 
           <Select
+            label="Numbers on the slip"
+            value={numerals}
+            onChange={(e) => changeNumerals(e.target.value as SlipNumerals)}
+            options={[
+              { value: 'hindi', label: 'Hindi digits (१ २ ३ …)' },
+              { value: 'english', label: 'English digits (1 2 3 …)' },
+            ]}
+          />
+
+          <Select
             label="Shift"
             value={session}
             onChange={(e) => setSession(e.target.value as DeliverySession)}
@@ -331,7 +374,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       {step === 'processing' && (
         <div className="flex items-center gap-3 py-10 justify-center">
           <Spinner size="sm" />
-          <p className="text-sm text-neutral-600">Reading the slip with AI and matching farmers…</p>
+          <p className="text-sm text-neutral-600">Cleaning up the photo, reading the slip with AI and matching farmers…</p>
         </div>
       )}
 
@@ -352,7 +395,8 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
           <details className="rounded-lg border border-neutral-200 bg-neutral-50 text-xs">
             <summary className="cursor-pointer px-3 py-2 font-medium text-neutral-600">
               What the AI read
-              {batch?.imageBlob ? ` · image sent ${Math.round(batch.imageBlob.size / 1024)} KB` : ''}
+              {batch?.imageBlob ? ` · cleaned image ${Math.round(batch.imageBlob.size / 1024)} KB` : ''}
+              {stripCount > 1 ? ` · read in ${stripCount} parts` : ''}
             </summary>
             <div className="grid gap-3 p-3 sm:grid-cols-[12rem_1fr]">
               {scanImageUrl && (

@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { AppError } from '../../lib/errors.js';
-import { analyzeSlipImage, getCloudOcrStatus, sanitizeFarmerNames } from './cloudVisionProvider.js';
+import { analyzeSlipImages, getCloudOcrStatus, sanitizeFarmerNames, type SlipNumerals } from './cloudVisionProvider.js';
 
 export function status(_req: Request, res: Response): void {
   res.json(getCloudOcrStatus());
@@ -8,10 +8,14 @@ export function status(_req: Request, res: Response): void {
 
 export async function analyze(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    if (!req.file) {
+    const files = req.files as Record<string, Express.Multer.File[]> | undefined;
+    const uploads = files?.images?.length ? files.images : (files?.image ?? []);
+    if (uploads.length === 0) {
       next(new AppError('An image file is required.', 400, 'VALIDATION_ERROR'));
       return;
     }
+
+    const numerals: SlipNumerals = req.body?.numerals === 'english' ? 'english' : 'hindi';
 
     let farmerNames: string[] = [];
     if (typeof req.body?.farmerNames === 'string') {
@@ -23,7 +27,10 @@ export async function analyze(req: Request, res: Response, next: NextFunction): 
       }
     }
 
-    const result = await analyzeSlipImage(req.file.buffer, req.file.mimetype, farmerNames);
+    const result = await analyzeSlipImages(
+      uploads.map((file) => ({ buffer: file.buffer, mimeType: file.mimetype })),
+      { farmerNames, numerals },
+    );
     res.json(result);
   } catch (err) {
     next(err);

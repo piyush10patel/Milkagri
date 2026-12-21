@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { buildRequestBody, buildPrompt, failureMessage, normalizeModelRows, sanitizeFarmerNames } from './cloudVisionProvider.js';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { analyzeSlipImages, buildImageNote, buildRequestBody, buildPrompt, failureMessage, normalizeModelRows, sanitizeFarmerNames } from './cloudVisionProvider.js';
 
 describe('buildRequestBody', () => {
   afterEach(() => {
@@ -20,9 +20,10 @@ describe('buildRequestBody', () => {
 
   it('sends the image as a base64 data URL', () => {
     const body = buildRequestBody('Qwen/Qwen3.5-9B', 'image/png', 'AAAA') as {
-      messages: Array<{ content: Array<{ type: string; image_url?: { url: string } }> }>;
+      messages: Array<{ role: string; content: string | Array<{ type: string; image_url?: { url: string } }> }>;
     };
-    expect(body.messages[0].content[1].image_url?.url).toBe('data:image/png;base64,AAAA');
+    expect(body.messages[0].role).toBe('system');
+    expect((body.messages[1].content as Array<{ image_url?: { url: string } }>)[1].image_url?.url).toBe('data:image/png;base64,AAAA');
   });
 
   it('leaves reasoning to the model when TOGETHER_REASONING is "default"', () => {
@@ -112,25 +113,73 @@ describe('buildPrompt', () => {
 
   it('asks for the name as written plus a separate pick from the list', () => {
     const prompt = buildPrompt(['Ramlal']);
-    expect(prompt).toContain('"name": the farmer\'s name exactly as written');
+    expect(prompt).toContain('"name": the name exactly as written');
     expect(prompt).toContain('"रामलाल" on the slip is "Ramlal" in the list');
     expect(buildPrompt([])).toContain('"match": always ""');
   });
 
   it('tells the model the slips use Hindi numerals and that १ is not 9', () => {
     const prompt = buildPrompt([]);
-    expect(prompt).toContain('० १ २ ३ ४ ५ ६ ७ ८ ९');
-    expect(prompt).toContain('ONE (१), not nine');
+    expect(prompt).toContain('१ = 1');
+    expect(prompt).toContain('ALWAYS १ (one) — never nine');
+    expect(prompt).toContain('४ (four), never eight');
+    expect(prompt).toContain('Never output English digits');
   });
 
   it('omits the farmer list when there are no names', () => {
     expect(buildPrompt([])).not.toContain('registered in this village');
   });
 
+  it('switches to English-digit instructions when the slip uses them', () => {
+    const prompt = buildPrompt([], 'english');
+    expect(prompt).toContain('written in English digits');
+    expect(prompt).not.toContain('Never output English digits');
+  });
+
+  it('tells the model which strip of a tall slip it is reading', () => {
+    expect(buildImageNote()).toBe('Transcribe every farmer row on this slip.');
+    expect(buildImageNote({ index: 1, count: 1 })).toBe('Transcribe every farmer row on this slip.');
+    expect(buildImageNote({ index: 2, count: 3 })).toContain('part 2 of 3');
+  });
+
   it('puts the hints into the request sent to the AI', () => {
-    const body = buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA', ['Mohan Lal']) as {
-      messages: Array<{ content: Array<{ type: string; text?: string }> }>;
+    const body = buildRequestBody('qwen/qwen3.8-27b', 'image/jpeg', 'AAAA', { farmerNames: ['Mohan Lal'] }) as {
+      messages: Array<{ content: string }>;
     };
-    expect(body.messages[0].content[0].text).toContain('- Mohan Lal');
+    expect(body.messages[0].content).toContain('- Mohan Lal');
+  });
+});
+
+describe('analyzeSlipImages', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.TOGETHER_API_KEY;
+  });
+
+  it('reads each strip of a tall slip and joins the rows top to bottom', async () => {
+    process.env.TOGETHER_API_KEY = 'test-key';
+    const notes: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body);
+      const note: string = body.messages[1].content[0].text;
+      notes.push(note);
+      const part = note.includes('part 2 of 2') ? 2 : 1;
+      // The second strip answers first, to prove order comes from the strips, not timing.
+      await new Promise((resolve) => setTimeout(resolve, part === 1 ? 20 : 0));
+      const rows = [{ name: `row${part}`, match: '', whole: String(part), tally: '' }];
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ rows }) } }] }), { status: 200 });
+    }));
+
+    const image = { buffer: Buffer.from('x'), mimeType: 'image/jpeg' };
+    const result = await analyzeSlipImages([image, image], { numerals: 'hindi' });
+
+    expect(result.rows.map((r) => r.name)).toEqual(['row1', 'row2']);
+    expect(notes.some((n) => n.includes('part 1 of 2'))).toBe(true);
+  });
+
+  it('rejects too many strips', async () => {
+    process.env.TOGETHER_API_KEY = 'test-key';
+    const image = { buffer: Buffer.from('x'), mimeType: 'image/jpeg' };
+    await expect(analyzeSlipImages(Array(7).fill(image))).rejects.toThrow(/between 1 and 6/);
   });
 });

@@ -19,11 +19,12 @@ type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se';
 
 const DEFAULT_BOX: CropBox = { x: 0.05, y: 0.05, width: 0.9, height: 0.9 };
 
-// Longest edge of the exported crop. Large enough for handwriting to stay
-// legible to the vision model, small enough to stay well under the AI provider's
-// base64 image limit.
-const EXPORT_MAX_EDGE = 2048;
-const EXPORT_MAX_BYTES = 2.5 * 1024 * 1024;
+// Longest edge of the exported crop. Generous on purpose: a tall slip is
+// cut into strips before upload (see lib/slips/slipImage.ts), and each strip
+// should keep the full width of the photo. This crop itself never leaves
+// the phone.
+const EXPORT_MAX_EDGE = 3200;
+const EXPORT_MAX_BYTES = 4 * 1024 * 1024;
 
 /**
  * Crop + rotate step before OCR. Quick 90° buttons handle a sideways

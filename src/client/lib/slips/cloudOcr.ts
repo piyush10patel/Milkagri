@@ -6,7 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { api } from '@/lib/api';
 import { parseSlipRow } from './numeralParser';
 import { matchFarmer, scoreFarmer } from './farmerMatcher';
-import type { CloudOcrStatus, CloudSlipResult, FarmerRosterEntry, QuarterTally, SlipEntry } from './types';
+import type { AnomalyFlag, CloudOcrStatus, CloudSlipResult, FarmerRosterEntry, QuarterTally, SlipEntry, SlipNumerals } from './types';
 
 // Minimum fuzzy-match score for a farmer to be pre-selected on a row.
 export const AUTO_MATCH_THRESHOLD = 0.6;
@@ -64,15 +64,37 @@ export function getCloudOcrStatus(): Promise<CloudOcrStatus> {
 }
 
 /**
- * Sends the whole cropped slip photo to the server for AI transcription.
- * The village's farmer names go along as hints for hard-to-read handwriting.
- * Online only.
+ * Sends the prepared slip (one image, or a tall slip's strips top to bottom)
+ * to the server for AI transcription. The village's farmer names go along as
+ * hints for hard-to-read handwriting. Online only.
  */
-export function analyzeSlipWithCloud(image: Blob, farmerNames: string[] = []): Promise<CloudSlipResult> {
+export function analyzeSlipWithCloud(
+  strips: Blob[],
+  farmerNames: string[] = [],
+  numerals: SlipNumerals = 'hindi',
+): Promise<CloudSlipResult> {
   const formData = new FormData();
-  formData.append('image', image, image.type === 'image/png' ? 'slip.png' : 'slip.jpg');
+  strips.forEach((strip, i) => formData.append('images', strip, `slip-${i + 1}.jpg`));
   if (farmerNames.length > 0) formData.append('farmerNames', JSON.stringify(farmerNames));
+  formData.append('numerals', numerals);
   return api.postForm<CloudSlipResult>('/api/slips/analyze', formData);
+}
+
+// English digits whose hand-written shape is a Hindi digit's twin: a "9"
+// on a Hindi slip is almost always १ (one) and an "8" is ४ (four).
+const LOOKALIKE_DIGITS: Record<string, string> = { '9': '१', '8': '४' };
+
+/**
+ * On a slip written in Hindi digits, English digits in the AI's answer mean
+ * it misread a shape. Maps the two well-known lookalikes back and flags the
+ * row so a person checks it.
+ */
+export function fixLookalikeDigits(whole: string, numerals: SlipNumerals): { whole: string; flags: AnomalyFlag[] } {
+  if (numerals !== 'hindi' || !/[0-9]/.test(whole)) return { whole, flags: [] };
+  return {
+    whole: whole.replace(/[98]/g, (digit) => LOOKALIKE_DIGITS[digit]),
+    flags: ['english_digits_on_hindi_slip'],
+  };
 }
 
 /**
@@ -81,16 +103,18 @@ export function analyzeSlipWithCloud(image: Blob, farmerNames: string[] = []): P
  * village roster. Nothing here is approved — the user still reviews every row.
  */
 export async function scanSlipToEntries(
-  image: Blob,
+  strips: Blob[],
   batchId: string,
   roster: FarmerRosterEntry[],
   villageId: string,
+  numerals: SlipNumerals = 'hindi',
 ): Promise<SlipEntry[]> {
   const villageRoster = roster.filter((f) => f.villageId === villageId && f.isActive);
-  const result = await analyzeSlipWithCloud(image, villageRoster.map(farmerHint));
+  const result = await analyzeSlipWithCloud(strips, villageRoster.map(farmerHint), numerals);
 
   return result.rows.map((row, index) => {
-    const parsed = parseSlipRow(row.whole, row.tally);
+    const digits = fixLookalikeDigits(row.whole, numerals);
+    const parsed = parseSlipRow(digits.whole, row.tally);
     const choice = chooseFarmer(row, villageRoster, villageId);
     const matchedFarmerId = choice.farmer?.id ?? null;
     const tallyCount = parsed.tallyCount;
@@ -119,7 +143,7 @@ export async function scanSlipToEntries(
       verified_whole: parsed.whole,
       verified_tally_count: safeTallyCount,
       verified_total: parsed.total,
-      flags: [...parsed.flags],
+      flags: [...parsed.flags, ...digits.flags],
       reviewState: 'pending',
       was_edited: false,
       verifiedAt: null,

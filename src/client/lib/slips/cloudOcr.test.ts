@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), postForm: vi.fn() } }));
 
-import { chooseFarmer, farmerHint } from './cloudOcr';
+import { chooseFarmer, farmerHint, fixLookalikeDigits } from './cloudOcr';
 import type { FarmerRosterEntry } from './types';
 
 function farmer(id: string, name: string, hindiName: string | null = null): FarmerRosterEntry {
@@ -41,5 +41,18 @@ describe('chooseFarmer', () => {
   it('ignores an AI pick that is not on the list and leaves unknown names unmatched', () => {
     const choice = chooseFarmer({ name: 'गोपाल', match: 'Gopal' }, roster, 'v1');
     expect(choice.farmer).toBeNull();
+  });
+});
+
+describe('fixLookalikeDigits', () => {
+  it('maps English lookalikes back to Hindi digits on a Hindi slip and flags the row', () => {
+    expect(fixLookalikeDigits('9', 'hindi')).toEqual({ whole: '१', flags: ['english_digits_on_hindi_slip'] });
+    expect(fixLookalikeDigits('8', 'hindi')).toEqual({ whole: '४', flags: ['english_digits_on_hindi_slip'] });
+    expect(fixLookalikeDigits('19', 'hindi').whole).toBe('1१');
+  });
+
+  it('leaves Hindi digits, and English slips, alone', () => {
+    expect(fixLookalikeDigits('१२', 'hindi')).toEqual({ whole: '१२', flags: [] });
+    expect(fixLookalikeDigits('9', 'english')).toEqual({ whole: '9', flags: [] });
   });
 });

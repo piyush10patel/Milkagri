@@ -107,7 +107,11 @@ export type AnomalyFlag =
   | 'low_confidence'
   | 'unmatched_farmer'
   | 'duplicate_farmer_in_batch'
-  | 'slip_total_mismatch';
+  | 'slip_total_mismatch'
+  | 'english_digits_on_hindi_slip';
+
+/** Which digits a slip's quantities are written in. */
+export type SlipNumerals = 'hindi' | 'english';
 
 export interface SyncQueueItem {
   id: string; // idempotency key
