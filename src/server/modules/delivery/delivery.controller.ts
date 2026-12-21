@@ -96,6 +96,19 @@ export async function saveLocationPing(req: Request, res: Response, next: NextFu
 }
 
 // ---------------------------------------------------------------------------
+// POST /delivery/location/pings
+// ---------------------------------------------------------------------------
+export async function saveLocationPings(req: Request, res: Response, next: NextFunction) {
+  try {
+    const userId = sessionUserId(req);
+    const result = await deliveryService.saveLocationPings(userId, req.body.pings);
+    res.status(201).json({ data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // GET /delivery/location/live?minutes=120
 // ---------------------------------------------------------------------------
 export async function liveLocations(req: Request, res: Response, next: NextFunction) {

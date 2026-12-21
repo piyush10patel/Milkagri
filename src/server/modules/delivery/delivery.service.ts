@@ -658,116 +658,197 @@ export async function saveLocationPing(userId: string, input: GpsLocationPingInp
 }
 
 // ---------------------------------------------------------------------------
-// Live vehicle locations for super_admin/admin monitoring
+// Buffered pings from a phone that was briefly offline
 // ---------------------------------------------------------------------------
+
+/** How long GPS history is kept. Pings are frequent, so old ones are pruned. */
+export const GPS_RETENTION_DAYS = 30;
+const PRUNE_EVERY_MS = 60 * 60 * 1000;
+let lastPruneAt = 0;
+
+async function pruneOldPings(now: Date) {
+  if (now.getTime() - lastPruneAt < PRUNE_EVERY_MS) return;
+  lastPruneAt = now.getTime();
+  const cutoff = new Date(now.getTime() - GPS_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  await prisma.vehicleGpsPing.deleteMany({ where: { pingAt: { lt: cutoff } } });
+}
+
+/**
+ * A phone's clock can be off, and a buffered fix can be old. Fixes from the
+ * future are stamped "now"; anything older than a day is not live tracking.
+ */
+export function clampPingTime(capturedAt: string | undefined, now: Date): Date | null {
+  if (!capturedAt) return now;
+  const at = new Date(capturedAt);
+  if (Number.isNaN(at.getTime())) return now;
+  if (at.getTime() > now.getTime()) return now;
+  if (now.getTime() - at.getTime() > 24 * 60 * 60 * 1000) return null;
+  return at;
+}
+
+export async function saveLocationPings(userId: string, inputs: GpsLocationPingInput[]) {
+  const now = new Date();
+
+  // Fall back to the agent's only route, the same way single pings do.
+  let defaultRouteId: string | undefined;
+  if (inputs.some((input) => !input.routeId)) {
+    const assignments = await prisma.routeAgent.findMany({
+      where: { userId },
+      select: { routeId: true },
+      take: 2,
+    });
+    if (assignments.length === 1) defaultRouteId = assignments[0].routeId;
+  }
+
+  // A route that has since been deleted shouldn't throw away the position.
+  const askedRouteIds = Array.from(new Set(inputs.map((input) => input.routeId).filter((id): id is string => !!id)));
+  const knownRoutes = askedRouteIds.length
+    ? await prisma.route.findMany({ where: { id: { in: askedRouteIds } }, select: { id: true } })
+    : [];
+  const known = new Set(knownRoutes.map((route) => route.id));
+
+  const rows: Prisma.VehicleGpsPingCreateManyInput[] = [];
+  for (const input of inputs) {
+    const pingAt = clampPingTime(input.capturedAt, now);
+    if (!pingAt) continue;
+    const routeId = input.routeId ? (known.has(input.routeId) ? input.routeId : undefined) : defaultRouteId;
+    rows.push({
+      userId,
+      routeId: routeId ?? null,
+      latitude: new Prisma.Decimal(input.latitude),
+      longitude: new Prisma.Decimal(input.longitude),
+      accuracyMeters: input.accuracyMeters === undefined ? null : new Prisma.Decimal(input.accuracyMeters),
+      speedKmph: input.speedKmph === undefined ? null : new Prisma.Decimal(input.speedKmph),
+      headingDegrees: input.headingDegrees === undefined ? null : new Prisma.Decimal(input.headingDegrees),
+      deliverySession: input.deliverySession,
+      pingAt,
+    });
+  }
+
+  try {
+    const result = rows.length ? await prisma.vehicleGpsPing.createMany({ data: rows }) : { count: 0 };
+    pruneOldPings(now).catch((err) => console.error('[gps] Failed to prune old pings:', err));
+    return { saved: result.count, skipped: inputs.length - rows.length };
+  } catch (error) {
+    if (isMissingGpsTableError(error)) {
+      throw new ValidationError('GPS tracking is not initialized. Run database migration and restart server.');
+    }
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Live agent locations for office monitoring
+// ---------------------------------------------------------------------------
+
+/** How far back each agent's trail on the map goes. */
+const TRAIL_MINUTES = 30;
+const MAX_TRAIL_POINTS = 150;
+
+export interface LiveAgent {
+  user: { id: string; name: string; role: string; agentRoles: string[] };
+  latestPingAt: string;
+  latest: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number | null;
+    speedKmph: number | null;
+    headingDegrees: number | null;
+    routeId: string | null;
+    routeName: string | null;
+    deliverySession: 'morning' | 'evening' | null;
+  };
+  /** Newest first. */
+  trail: Array<{ latitude: number; longitude: number; pingAt: string }>;
+}
+
 export async function getLiveLocations(minutes = 120) {
   const now = new Date();
   const clampedMinutes = Math.max(5, Math.min(720, minutes));
   const since = new Date(now.getTime() - clampedMinutes * 60 * 1000);
+  const trailSince = new Date(Math.max(since.getTime(), now.getTime() - TRAIL_MINUTES * 60 * 1000));
 
-  let pings: Array<{
-    id: string;
-    userId: string;
-    routeId: string | null;
-    deliverySession: 'morning' | 'evening' | null;
-    latitude: Prisma.Decimal;
-    longitude: Prisma.Decimal;
-    accuracyMeters: Prisma.Decimal | null;
-    speedKmph: Prisma.Decimal | null;
-    headingDegrees: Prisma.Decimal | null;
-    pingAt: Date;
-    recorder: { id: string; name: string; role: string };
-    route: { id: string; name: string } | null;
-  }> = [];
+  const emptyResult = {
+    generatedAt: now.toISOString(),
+    minutesWindow: clampedMinutes,
+    activeVehicles: 0,
+    vehicles: [] as LiveAgent[],
+  };
+
+  let lastSeen: Array<{ userId: string; _max: { pingAt: Date | null } }>;
   try {
-    pings = await prisma.vehicleGpsPing.findMany({
+    // Phones ping every few seconds, so load each agent's last position and a
+    // short trail instead of every ping in the window.
+    const grouped = await prisma.vehicleGpsPing.groupBy({
+      by: ['userId'],
       where: { pingAt: { gte: since } },
-      orderBy: [{ pingAt: 'desc' }],
-      include: {
-        recorder: {
-          select: { id: true, name: true, role: true },
-        },
-        route: {
-          select: { id: true, name: true },
-        },
-      },
-      take: 4000,
+      _max: { pingAt: true },
     });
+    lastSeen = grouped;
   } catch (error) {
-    if (!isMissingGpsTableError(error)) {
-      throw error;
-    }
-    return {
-      generatedAt: now.toISOString(),
-      minutesWindow: clampedMinutes,
-      activeVehicles: 0,
-      vehicles: [],
-      trackingReady: false,
-    };
+    if (!isMissingGpsTableError(error)) throw error;
+    return { ...emptyResult, trackingReady: false };
   }
 
-  const byUser = new Map<
-    string,
-    {
-      user: { id: string; name: string; role: string };
-      latestPingAt: string;
+  const seen = lastSeen.filter((row) => row._max.pingAt);
+  if (seen.length === 0) return { ...emptyResult, trackingReady: true };
+  const userIds = seen.map((row) => row.userId);
+
+  const [latestPings, trailPings, users] = await Promise.all([
+    prisma.vehicleGpsPing.findMany({
+      where: { OR: seen.map((row) => ({ userId: row.userId, pingAt: row._max.pingAt! })) },
+      include: { route: { select: { id: true, name: true } } },
+    }),
+    prisma.vehicleGpsPing.findMany({
+      where: { userId: { in: userIds }, pingAt: { gte: trailSince } },
+      orderBy: [{ pingAt: 'desc' }],
+      select: { userId: true, latitude: true, longitude: true, pingAt: true },
+      take: 10000,
+    }),
+    prisma.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, name: true, role: true, agentRoles: true },
+    }),
+  ]);
+
+  const usersById = new Map(users.map((user) => [user.id, user]));
+  const byUser = new Map<string, LiveAgent>();
+  for (const ping of latestPings) {
+    const user = usersById.get(ping.userId);
+    if (!user || byUser.has(ping.userId)) continue;
+    byUser.set(ping.userId, {
+      user: { id: user.id, name: user.name, role: user.role, agentRoles: user.agentRoles ?? [] },
+      latestPingAt: ping.pingAt.toISOString(),
       latest: {
-        latitude: number;
-        longitude: number;
-        accuracyMeters: number | null;
-        speedKmph: number | null;
-        headingDegrees: number | null;
-        routeId: string | null;
-        routeName: string | null;
-        deliverySession: 'morning' | 'evening' | null;
-      };
-      trail: Array<{
-        latitude: number;
-        longitude: number;
-        pingAt: string;
-      }>;
-    }
-  >();
-
-  for (const ping of pings) {
-    const key = ping.userId;
-    if (!byUser.has(key)) {
-      byUser.set(key, {
-        user: {
-          id: ping.recorder.id,
-          name: ping.recorder.name,
-          role: ping.recorder.role,
-        },
-        latestPingAt: ping.pingAt.toISOString(),
-        latest: {
-          latitude: Number(ping.latitude),
-          longitude: Number(ping.longitude),
-          accuracyMeters: ping.accuracyMeters ? Number(ping.accuracyMeters) : null,
-          speedKmph: ping.speedKmph ? Number(ping.speedKmph) : null,
-          headingDegrees: ping.headingDegrees ? Number(ping.headingDegrees) : null,
-          routeId: ping.routeId ?? null,
-          routeName: ping.route?.name ?? null,
-          deliverySession: ping.deliverySession ?? null,
-        },
-        trail: [],
-      });
-    }
-
-    const existing = byUser.get(key)!;
-    if (existing.trail.length < 40) {
-      existing.trail.push({
         latitude: Number(ping.latitude),
         longitude: Number(ping.longitude),
-        pingAt: ping.pingAt.toISOString(),
-      });
-    }
+        accuracyMeters: ping.accuracyMeters ? Number(ping.accuracyMeters) : null,
+        speedKmph: ping.speedKmph ? Number(ping.speedKmph) : null,
+        headingDegrees: ping.headingDegrees ? Number(ping.headingDegrees) : null,
+        routeId: ping.routeId ?? null,
+        routeName: ping.route?.name ?? null,
+        deliverySession: ping.deliverySession ?? null,
+      },
+      trail: [],
+    });
   }
 
+  for (const ping of trailPings) {
+    const agent = byUser.get(ping.userId);
+    if (!agent || agent.trail.length >= MAX_TRAIL_POINTS) continue;
+    agent.trail.push({
+      latitude: Number(ping.latitude),
+      longitude: Number(ping.longitude),
+      pingAt: ping.pingAt.toISOString(),
+    });
+  }
+
+  const vehicles = Array.from(byUser.values()).sort((a, b) => a.user.name.localeCompare(b.user.name));
   return {
     generatedAt: now.toISOString(),
     minutesWindow: clampedMinutes,
-    activeVehicles: byUser.size,
-    vehicles: Array.from(byUser.values()).sort((a, b) => a.user.name.localeCompare(b.user.name)),
+    activeVehicles: vehicles.length,
+    vehicles,
     trackingReady: true,
   };
 }

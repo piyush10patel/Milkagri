@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middleware/authenticate.js';
-import { authorize } from '../../middleware/authorize.js';
+import { authorize, authorizeRoleOrPermission } from '../../middleware/authorize.js';
 import { csrfProtection } from '../../middleware/csrf.js';
 import { validate } from '../../lib/validation.js';
 import {
@@ -9,6 +9,7 @@ import {
   overviewQuerySchema,
   gpsLiveQuerySchema,
   gpsLocationPingSchema,
+  gpsLocationPingBatchSchema,
   updateDeliveryStatusSchema,
   updateDeliveryNotesSchema,
 } from './delivery.types.js';
@@ -62,18 +63,29 @@ router.get(
 );
 
 // POST /delivery/location/ping
+// Every field agent (delivery or collection) shares their position while on duty.
 router.post(
   '/location/ping',
-  authorize('deliveries'),
+  authorizeRoleOrPermission('delivery_agent', 'deliveries'),
   csrfProtection,
   validate({ body: gpsLocationPingSchema }),
   controller.saveLocationPing,
 );
 
+// POST /delivery/location/pings — fixes buffered while the phone was offline
+router.post(
+  '/location/pings',
+  authorizeRoleOrPermission('delivery_agent', 'deliveries'),
+  csrfProtection,
+  validate({ body: gpsLocationPingBatchSchema }),
+  controller.saveLocationPings,
+);
+
 // GET /delivery/location/live?minutes=120
+// Everyone's position is office-only: field agents must not see each other.
 router.get(
   '/location/live',
-  authorize('deliveries'),
+  authorize('live_gps'),
   validate({ query: gpsLiveQuerySchema }),
   controller.liveLocations,
 );

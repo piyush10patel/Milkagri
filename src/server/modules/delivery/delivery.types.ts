@@ -80,6 +80,11 @@ export const gpsLocationPingSchema = z.object({
   capturedAt: z.string().datetime().optional(),
 });
 
+/** A phone that was briefly offline sends the fixes it buffered in one go. */
+export const gpsLocationPingBatchSchema = z.object({
+  pings: z.array(gpsLocationPingSchema).min(1).max(50),
+});
+
 // ---------------------------------------------------------------------------
 // Inferred types
 // ---------------------------------------------------------------------------
@@ -91,3 +96,4 @@ export type GpsLiveQuery = z.infer<typeof gpsLiveQuerySchema>;
 export type UpdateDeliveryStatusInput = z.infer<typeof updateDeliveryStatusSchema>;
 export type UpdateDeliveryNotesInput = z.infer<typeof updateDeliveryNotesSchema>;
 export type GpsLocationPingInput = z.infer<typeof gpsLocationPingSchema>;
+export type GpsLocationPingBatchInput = z.infer<typeof gpsLocationPingBatchSchema>;

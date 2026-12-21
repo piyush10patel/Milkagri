@@ -1,9 +1,9 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useModalFocusTrap } from '@/hooks/useModalFocusTrap';
-import { useAuth } from '@/hooks/useAuth';
 import DriverRouteMap from './DriverRouteMap';
+import { setTrackingContext } from '@/lib/tracking/agentTracker';
 
 interface ManifestItem {
   routeId?: string | null;
@@ -79,7 +79,6 @@ function buildOsmStopUrl(item: ManifestItem) {
 }
 
 export default function DeliveryManifestPage() {
-  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [selectedSession, setSelectedSession] = useState<'morning' | 'evening'>('morning');
@@ -91,10 +90,6 @@ export default function DeliveryManifestPage() {
   const [notesText, setNotesText] = useState('');
   const [showReconciliation, setShowReconciliation] = useState(false);
   const [selectedRouteId, setSelectedRouteId] = useState('');
-  const [gpsEnabled, setGpsEnabled] = useState(false);
-  const [gpsMessage, setGpsMessage] = useState('');
-  const watchIdRef = useRef<number | null>(null);
-  const lastSentAtRef = useRef<number>(0);
 
   const closeActionModal = useCallback(() => {
     setActiveAction(null);
@@ -187,74 +182,18 @@ export default function DeliveryManifestPage() {
     return uniqueRouteIds.length === 1 ? uniqueRouteIds[0] : null;
   }, [filteredManifest, selectedRouteId]);
 
+  // Live location is shared app-wide (see the On duty switch); tag it with
+  // the route and shift this agent is delivering right now.
   useEffect(() => {
-    if (!gpsEnabled || user?.role !== 'delivery_agent') return;
-    if (!navigator.geolocation) {
-      setGpsMessage('GPS is not supported in this browser.');
-      setGpsEnabled(false);
-      return;
-    }
-
-    setGpsMessage('GPS tracking enabled');
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      async (position) => {
-        const nowMs = Date.now();
-        if (nowMs - lastSentAtRef.current < 15000) return;
-        lastSentAtRef.current = nowMs;
-
-        const speedMps = position.coords.speed ?? null;
-        const speedKmph = speedMps === null ? undefined : Number((speedMps * 3.6).toFixed(3));
-
-        try {
-          await api.post('/api/v1/delivery/location/ping', {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracyMeters: position.coords.accuracy,
-            speedKmph,
-            headingDegrees: position.coords.heading ?? undefined,
-            routeId: gpsRouteId ?? undefined,
-            deliverySession: selectedSession,
-            capturedAt: new Date(position.timestamp).toISOString(),
-          });
-          setGpsMessage(`Last ping: ${new Date().toLocaleTimeString()}`);
-        } catch {
-          setGpsMessage('GPS ping failed. Retrying...');
-        }
-      },
-      (error) => {
-        setGpsMessage(`GPS error: ${error.message}`);
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 10000,
-        timeout: 15000,
-      },
-    );
-
-    return () => {
-      if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-        watchIdRef.current = null;
-      }
-    };
-  }, [gpsEnabled, gpsRouteId, selectedSession, user?.role]);
+    setTrackingContext({ routeId: gpsRouteId, deliverySession: selectedSession });
+    return () => setTrackingContext({});
+  }, [gpsRouteId, selectedSession]);
 
   return (
     <div className="max-w-lg mx-auto">
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-xl font-semibold text-gray-900">My Deliveries</h1>
         <div className="flex items-center gap-2">
-          {user?.role === 'delivery_agent' && (
-            <button
-              type="button"
-              onClick={() => setGpsEnabled((current) => !current)}
-              className={`rounded-md px-3 py-2 text-xs font-medium text-white min-h-[36px] ${
-                gpsEnabled ? 'bg-red-600 hover:bg-red-700' : 'bg-emerald-600 hover:bg-emerald-700'
-              }`}
-            >
-              {gpsEnabled ? 'Stop GPS' : 'Start GPS'}
-            </button>
-          )}
           {allCompleted && (
             <button
               onClick={() => setShowReconciliation(true)}
@@ -266,9 +205,6 @@ export default function DeliveryManifestPage() {
           )}
         </div>
       </div>
-      {user?.role === 'delivery_agent' && gpsMessage && (
-        <p className="mb-3 text-xs text-gray-600">{gpsMessage}</p>
-      )}
 
       <div className="mb-4 print:hidden">
         <input
