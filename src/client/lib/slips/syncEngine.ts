@@ -31,9 +31,10 @@ function slipNameForServer(rawName: string | undefined): string | null {
   return name && name.length <= 120 && containsDevanagari(name) ? name : null;
 }
 
-async function syncEntry(batch: SlipBatch, entry: SlipEntry): Promise<void> {
-  if (entry.syncStatus === 'synced') return;
-  if (entry.reviewState !== 'approved') return;
+/** Uploads one approved row; returns false when there was nothing to upload. */
+async function syncEntry(batch: SlipBatch, entry: SlipEntry): Promise<boolean> {
+  if (entry.syncStatus === 'synced') return false;
+  if (entry.reviewState !== 'approved') return false;
   if (!entry.verified_farmer_id || entry.verified_total === null) {
     throw new Error(`Entry ${entry.id} is approved but missing verified farmer/total`);
   }
@@ -53,7 +54,9 @@ async function syncEntry(batch: SlipBatch, entry: SlipEntry): Promise<void> {
   await updateSlipEntry(entry.id, {
     syncStatus: 'synced',
     syncedCollectionId: result.id,
+    syncError: null,
   });
+  return true;
 }
 
 export interface SyncBatchResult {
@@ -61,6 +64,8 @@ export interface SyncBatchResult {
   syncedCount: number;
   failedCount: number;
   error: string | null;
+  /** Each failed row's id and the server's reason. */
+  failures: Array<{ entryId: string; error: string }>;
 }
 
 /**
@@ -83,13 +88,15 @@ async function runPool<T>(items: T[], concurrency: number, worker: (item: T) => 
   );
 }
 
-const SYNC_CONCURRENCY = 4;
+// One row at a time: a slip is a handful of rows, and parallel uploads let
+// two rows for the same farmer race on the same upsert and fail each other.
+const SYNC_CONCURRENCY = 1;
 
 /** Syncs one batch: every approved entry not yet synced, with bounded concurrency. */
 export async function syncBatch(batchId: string): Promise<SyncBatchResult> {
   const batch = await getSlipBatch(batchId);
   if (!batch) {
-    return { batchId, syncedCount: 0, failedCount: 0, error: 'Batch not found locally' };
+    return { batchId, syncedCount: 0, failedCount: 0, error: 'Batch not found locally', failures: [] };
   }
 
   await updateSlipBatch(batchId, { status: 'syncing' });
@@ -99,15 +106,18 @@ export async function syncBatch(batchId: string): Promise<SyncBatchResult> {
   let syncedCount = 0;
   let failedCount = 0;
   let firstError: string | null = null;
+  const failures: SyncBatchResult['failures'] = [];
 
   await runPool(entries, SYNC_CONCURRENCY, async (entry) => {
     try {
-      await syncEntry(batch, entry);
-      if (entry.syncStatus === 'synced' || entry.reviewState === 'approved') syncedCount += 1;
+      if (await syncEntry(batch, entry)) syncedCount += 1;
     } catch (err) {
       failedCount += 1;
       const apiErr = err as ApiError;
-      firstError = apiErr.message ?? (err as Error).message ?? 'Unknown sync error';
+      const message = apiErr.message ?? (err as Error).message ?? 'Unknown sync error';
+      firstError ??= message;
+      failures.push({ entryId: entry.id, error: message });
+      await updateSlipEntry(entry.id, { syncStatus: 'failed', syncError: message }).catch(() => {});
     }
   });
 
@@ -124,17 +134,46 @@ export async function syncBatch(batchId: string): Promise<SyncBatchResult> {
     await recordSyncAttempt(queueItem.id, firstError);
   }
 
-  return { batchId, syncedCount, failedCount, error: firstError };
+  return { batchId, syncedCount, failedCount, error: firstError, failures };
 }
 
-/** Syncs every batch currently queued, in FIFO order. Stops at the first batch that still has failures. */
-export async function syncAllQueued(): Promise<SyncBatchResult[]> {
+let syncAllInFlight: Promise<SyncBatchResult[]> | null = null;
+
+// A row the server keeps rejecting (e.g. a farmer since deactivated) needs a
+// person to fix it in Ingest AI; retrying it forever in the background only
+// repeats the same error.
+export const MAX_AUTO_RETRIES = 10;
+
+/** Syncs every batch currently queued, in FIFO order. Concurrent calls share one run. */
+export function syncAllQueued(): Promise<SyncBatchResult[]> {
+  syncAllInFlight ??= (async () => {
+    try {
+      const queue = await listSyncQueue();
+      const results: SyncBatchResult[] = [];
+      for (const item of queue) {
+        if (item.retryCount >= MAX_AUTO_RETRIES) continue;
+        results.push(await syncBatch(item.batchId));
+      }
+      return results;
+    } finally {
+      syncAllInFlight = null;
+    }
+  })();
+  return syncAllInFlight;
+}
+
+/** Queued slips for one village that still have rows not on the server. */
+export async function listUnsavedBatches(villageId: string): Promise<Array<{ batch: SlipBatch; entries: SlipEntry[]; unsaved: number }>> {
   const queue = await listSyncQueue();
-  const results: SyncBatchResult[] = [];
+  const found: Array<{ batch: SlipBatch; entries: SlipEntry[]; unsaved: number }> = [];
   for (const item of queue) {
-    results.push(await syncBatch(item.batchId));
+    const batch = await getSlipBatch(item.batchId);
+    if (!batch || batch.villageId !== villageId) continue;
+    const entries = await listEntriesForBatch(batch.id);
+    const unsaved = entries.filter((e) => e.reviewState === 'approved' && e.syncStatus !== 'synced').length;
+    if (unsaved > 0) found.push({ batch, entries: entries.sort((a, b) => a.rowIndex - b.rowIndex), unsaved });
   }
-  return results;
+  return found;
 }
 
 export async function getPendingSyncCount(): Promise<number> {
@@ -144,19 +183,31 @@ export async function getPendingSyncCount(): Promise<number> {
 
 type SyncEngineListener = () => void;
 
+const RETRY_INTERVAL_MS = 3 * 60 * 1000;
+
 /**
- * Wires `online`/`offline` listeners and an optional Background Sync
- * registration. Returns an unsubscribe function. Safe to call once per page
- * mount — call the returned cleanup on unmount.
+ * Retries queued slip uploads: once at start, whenever the device comes
+ * back online or the app comes back to the foreground, and every few
+ * minutes while the app is open. Rows left over from a partial failure
+ * while online would otherwise only retry after an offline→online switch,
+ * which may never come. Returns a cleanup function.
  */
 export function startSyncEngine(onQueueChanged: SyncEngineListener): () => void {
-  const handleOnline = () => {
+  const retry = () => {
+    if (!navigator.onLine) return;
     syncAllQueued()
       .then(() => onQueueChanged())
       .catch(() => onQueueChanged());
   };
+  const handleOnline = retry;
+  const handleVisible = () => {
+    if (document.visibilityState === 'visible') retry();
+  };
 
   window.addEventListener('online', handleOnline);
+  document.addEventListener('visibilitychange', handleVisible);
+  const interval = window.setInterval(retry, RETRY_INTERVAL_MS);
+  retry();
 
   // Background Sync lets the browser retry once connectivity returns even
   // if the page itself isn't open — a best-effort addition on top of the
@@ -173,5 +224,7 @@ export function startSyncEngine(onQueueChanged: SyncEngineListener): () => void 
 
   return () => {
     window.removeEventListener('online', handleOnline);
+    document.removeEventListener('visibilitychange', handleVisible);
+    window.clearInterval(interval);
   };
 }

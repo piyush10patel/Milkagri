@@ -96,6 +96,8 @@ export interface SlipEntry {
   // guarantee available without a server-side idempotency key.
   syncStatus: 'pending' | 'synced' | 'failed';
   syncedCollectionId: string | null;
+  /** Why the last upload of this row failed, shown so the user can fix it. */
+  syncError?: string | null;
 }
 
 export type AnomalyFlag =

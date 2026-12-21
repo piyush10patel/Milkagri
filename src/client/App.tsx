@@ -115,17 +115,11 @@ export default function App() {
   const auth = useAuthProvider();
 
   useEffect(() => {
-    const currentBuild = __BUILD_TIME__;
-    const prevBuild = localStorage.getItem('app-build');
-    if (prevBuild && prevBuild !== currentBuild) {
-      if ('caches' in window) {
-        caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))));
-      }
-      localStorage.setItem('app-build', currentBuild);
-      window.location.reload();
-      return;
-    }
-    localStorage.setItem('app-build', currentBuild);
+    // Only records which build is running. It used to wipe every cache and
+    // reload when the build changed — a second forced reload right after
+    // the service worker's own update, which made the page visibly reopen
+    // a few seconds after launch. The worker already drops outdated caches.
+    localStorage.setItem('app-build', __BUILD_TIME__);
   }, []);
 
   return (

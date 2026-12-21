@@ -29,7 +29,17 @@ Transcribe every farmer row from top to bottom. Rules:
 - "whole": the whole-number column. These slips use traditional Hindi (Devanagari) numerals, so copy them as Devanagari digits exactly as written: ० १ २ ३ ४ ५ ६ ७ ८ ९ (= 0 1 2 3 4 5 6 7 8 9). Never convert them to English digits. Watch out: the Hindi one (१) looks like an English 9 — on these slips that shape is ONE (१), not nine. Use English digits only if that row is clearly written in English numerals. Empty string if blank.
 - "tally": one "|" character per tally stroke in the quarter column, e.g. "||" for two strokes. Empty string if there are none.
 - Do NOT add, compute or total anything. Skip header rows, total rows, dates and signatures.
-- Never invent a row that is not on the slip.`;
+- Never invent a row that is not on the slip.
+
+How to read the handwriting accurately:
+- Work row by row. Follow each line across from the name to its number so a row's quantity is never paired with the row above or below.
+- Read each name letter by letter, including its vowel signs (matras), before writing it. Hand-written Devanagari letters that are easily confused — look closely at which one is written:
+  ब / व (ब has a small diagonal stroke inside its loop, व does not), भ / म, घ / ध, ख / रव, थ / य, प / ष, ड / ड़, द / ढ, श / स, न / त, ग / ज, क / फ, छ / ह.
+  Vowel signs: ि (short i, hook to the left) / ी (long ee, hook to the right), ु / ू, े / ै, ो / ौ, and a dot above (ं) for n.
+  Half letters join the next letter (e.g. श्य in श्याम, न्द्र in धर्मेन्द्र) — keep them joined.
+- Common village names and surnames help: राम, लाल, सिंह, कुमार, देवी, प्रसाद, चंद, नाथ, बाई. A word that almost matches one of these usually is that word.
+- Hindi digits that look alike: १ (one, like an English 9) vs ९ (nine, with a curl at the bottom), ७ (seven) vs ९, ६ (six) vs ३ (three), ४ (four, like an English 8), ५ (five), ० (zero, a small circle). Copy exactly what is written.
+- If a letter or digit is genuinely unreadable, give your best reading — never skip the row.`;
 
 const OUTPUT_FORMAT = `Respond with only JSON in this shape: {"rows":[{"name":"...","match":"...","whole":"...","tally":"..."}]}`;
 

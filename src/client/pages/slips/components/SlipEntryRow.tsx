@@ -95,6 +95,13 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
         {entry.was_edited && <Badge variant="info" size="sm">Edited from OCR</Badge>}
       </div>
 
+      {entry.syncStatus === 'failed' && entry.syncError && (
+        <p className="rounded-md bg-danger-50 px-2.5 py-1.5 text-xs text-danger-700">
+          <AlertTriangle className="h-3 w-3 inline mr-1" />
+          Not saved: {entry.syncError}
+        </p>
+      )}
+
       <div className="flex flex-col sm:flex-row gap-4">
         {rowImageUrl && (
           <button
@@ -173,7 +180,8 @@ export const SlipEntryRow = memo(function SlipEntryRow({ entry, rowImageUrl, ros
             type="button"
             size="sm"
             variant={entry.reviewState === 'approved' ? 'success' : 'secondary'}
-            disabled={!entry.verified_farmer_id || total === null}
+            disabled={!entry.verified_farmer_id || total === null || total <= 0}
+            title={total !== null && total <= 0 ? 'A row with 0 litres cannot be recorded — reject it instead.' : undefined}
             onClick={() => emit({ reviewState: 'approved', verifiedAt: Date.now() })}
           >
             <Check className="h-3.5 w-3.5" />

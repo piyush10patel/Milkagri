@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { Camera, ImagePlus, Send, CheckCheck, WifiOff, Check } from 'lucide-react';
+import { Camera, ImagePlus, Send, CheckCheck, WifiOff, Check, AlertTriangle } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
@@ -10,9 +10,9 @@ import { useToast } from '@/components/ui/toast';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { CropRotateCanvas } from '@/pages/slips/components/CropRotateCanvas';
 import { SlipEntryRow } from '@/pages/slips/components/SlipEntryRow';
-import { putSlipBatch, updateSlipBatch, putSlipEntries, enqueueSync } from '@/lib/slips/offlineDb';
+import { putSlipBatch, updateSlipBatch, putSlipEntries, enqueueSync, listEntriesForBatch } from '@/lib/slips/offlineDb';
 import { scanSlipToEntries } from '@/lib/slips/cloudOcr';
-import { syncBatch } from '@/lib/slips/syncEngine';
+import { syncBatch, listUnsavedBatches } from '@/lib/slips/syncEngine';
 import type { FarmerRosterEntry, SlipBatch, SlipEntry } from '@/lib/slips/types';
 
 type DeliverySession = 'morning' | 'evening';
@@ -58,7 +58,29 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   const [entries, setEntries] = useState<SlipEntry[]>([]);
   const [recording, setRecording] = useState(false);
   const [recordedCount, setRecordedCount] = useState(0);
+  // Rows of the current slip already saved on the server — hidden from the
+  // review list while the remaining failed rows are fixed and retried.
+  const [savedInBatch, setSavedInBatch] = useState(0);
   const [scanImageUrl, setScanImageUrl] = useState<string | null>(null);
+
+  // Slips recorded earlier in this village whose rows didn't all save.
+  const [unsaved, setUnsaved] = useState<Awaited<ReturnType<typeof listUnsavedBatches>>>([]);
+  useEffect(() => {
+    if (step !== 'capture') return;
+    let cancelled = false;
+    listUnsavedBatches(villageId)
+      .then((found) => { if (!cancelled) setUnsaved(found); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [villageId, step]);
+
+  function reviewUnsaved(item: (typeof unsaved)[number]) {
+    setSession(item.batch.deliverySession);
+    setBatch(item.batch);
+    setEntries(item.entries);
+    setSavedInBatch(item.entries.filter((e) => e.syncStatus === 'synced').length);
+    setStep('review');
+  }
 
   useEffect(() => {
     if (!batch?.imageBlob) {
@@ -116,6 +138,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     };
     await putSlipBatch(newBatch);
     setBatch(newBatch);
+    setSavedInBatch(0);
 
     try {
       const newEntries = await scanSlipToEntries(croppedBlob, batchId, roster, villageId);
@@ -142,19 +165,31 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
   function handleBulkApproveHighConfidence() {
     setEntries((prev) =>
       prev.map((e) =>
-        e.reviewState === 'pending' && e.flags.length === 0 && e.ocr_matched_farmer_id !== null
+        e.reviewState === 'pending' &&
+        e.syncStatus !== 'synced' &&
+        e.flags.length === 0 &&
+        e.ocr_matched_farmer_id !== null &&
+        (e.verified_total ?? 0) > 0
           ? { ...e, reviewState: 'approved', verifiedAt: Date.now() }
           : e,
       ),
     );
   }
 
+  // Rows still to record — anything already saved on the server is done.
+  const openEntries = entries.filter((e) => e.syncStatus !== 'synced');
+
   const farmerIdCounts = new Map<string, number>();
-  for (const entry of entries) {
-    if (entry.verified_farmer_id) {
+  for (const entry of openEntries) {
+    if (entry.verified_farmer_id && entry.reviewState !== 'rejected') {
       farmerIdCounts.set(entry.verified_farmer_id, (farmerIdCounts.get(entry.verified_farmer_id) ?? 0) + 1);
     }
   }
+  // Two approved rows for one farmer would overwrite each other on the
+  // server (one entry per farmer per shift), silently losing milk.
+  const duplicateApproved = openEntries.some(
+    (e) => e.reviewState === 'approved' && !!e.verified_farmer_id && (farmerIdCounts.get(e.verified_farmer_id) ?? 0) > 1,
+  );
 
   async function handleRecord() {
     if (!batch) return;
@@ -168,11 +203,22 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
 
       if (isOnline) {
         const result = await syncBatch(batch.id);
-        if (result.failedCount === 0) {
-          toast('success', 'Recorded and synced', `${result.syncedCount} farmer entries saved. Ready for the next slip.`);
-        } else {
-          toast('warning', 'Recorded, sync incomplete', `${result.syncedCount} saved, ${result.failedCount} will retry automatically.`);
+        if (result.failedCount > 0) {
+          // Stay on this slip: show only the rows that didn't save, each
+          // with the server's reason, so they can be fixed and retried now
+          // rather than silently waiting in a background queue.
+          const refreshed = await listEntriesForBatch(batch.id);
+          setEntries(refreshed.sort((a, b) => a.rowIndex - b.rowIndex));
+          setSavedInBatch(refreshed.filter((e) => e.syncStatus === 'synced').length);
+          onRecorded();
+          toast(
+            'warning',
+            `${result.failedCount} row${result.failedCount === 1 ? '' : 's'} not saved`,
+            `${result.syncedCount} saved. ${result.error ?? 'See the reason on each remaining row.'}`,
+          );
+          return;
         }
+        toast('success', 'Recorded and synced', `${result.syncedCount} farmer entries saved. Ready for the next slip.`);
       } else {
         toast('info', 'Recorded offline', `${approvedCount} entries queued — will sync automatically once you're back online.`);
       }
@@ -186,6 +232,7 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
       setRecordedCount((n) => n + 1);
       setBatch(null);
       setEntries([]);
+      setSavedInBatch(0);
       setPendingFile(null);
       setStep('capture');
     } finally {
@@ -193,11 +240,12 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
     }
   }
 
-  const approvedCount = entries.filter((e) => e.reviewState === 'approved').length;
-  const highConfidenceCount = entries.filter(
+  const approvedCount = openEntries.filter((e) => e.reviewState === 'approved').length;
+  const highConfidenceCount = openEntries.filter(
     (e) => e.flags.length === 0 && e.ocr_matched_farmer_id !== null && (e.raw_ocr.confidence ?? 100) >= 70,
   ).length;
-  const allResolved = entries.length > 0 && entries.every((e) => e.reviewState !== 'pending');
+  const allResolved = openEntries.length > 0 && openEntries.every((e) => e.reviewState !== 'pending');
+  const failedCount = openEntries.filter((e) => e.syncStatus === 'failed').length;
 
   return (
     <Modal open onClose={onClose} title={`Ingest AI — ${villageName}`} description={date} size="xl">
@@ -212,6 +260,21 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
               </p>
             </div>
           )}
+
+          {unsaved.map((item) => (
+            <div key={item.batch.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800">
+              <p className="flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  {item.unsaved} row{item.unsaved === 1 ? '' : 's'} from the {item.batch.collectionDate} {item.batch.deliverySession} slip
+                  {item.unsaved === 1 ? " wasn't" : " weren't"} saved.
+                </span>
+              </p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => reviewUnsaved(item)}>
+                Review &amp; retry
+              </Button>
+            </div>
+          ))}
 
           <Select
             label="Shift"
@@ -276,7 +339,9 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-neutral-600">
-              {entries.length} rows extracted · {approvedCount} approved
+              {savedInBatch > 0
+                ? `${savedInBatch} saved · ${openEntries.length} left to fix`
+                : `${entries.length} rows extracted · ${approvedCount} approved`}
             </p>
             <Button type="button" variant="secondary" size="sm" onClick={handleBulkApproveHighConfidence} disabled={highConfidenceCount === 0}>
               <CheckCheck className="h-3.5 w-3.5" />
@@ -303,8 +368,28 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
             </div>
           </details>
 
+          {failedCount > 0 && (
+            <div className="flex items-start gap-2 rounded-lg border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <p>
+                {failedCount} row{failedCount === 1 ? " wasn't" : "s weren't"} saved. The reason is shown on each row
+                below — fix it and tap Retry, or Reject the row to skip it.
+              </p>
+            </div>
+          )}
+
+          {duplicateApproved && (
+            <div className="flex items-start gap-2 rounded-lg border border-warning-200 bg-warning-50 p-3 text-sm text-warning-800">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <p>
+                The same farmer is approved on more than one row. Only one entry per farmer per shift is kept, so
+                pick the right farmer for each row or reject the extra one.
+              </p>
+            </div>
+          )}
+
           <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
-            {entries.map((entry) => (
+            {openEntries.map((entry) => (
               <SlipEntryRow
                 key={entry.id}
                 entry={entry}
@@ -319,9 +404,9 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
 
           <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
             <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-            <Button type="button" onClick={handleRecord} disabled={!allResolved || recording} loading={recording}>
+            <Button type="button" onClick={handleRecord} disabled={!allResolved || duplicateApproved || recording} loading={recording}>
               <Send className="h-4 w-4" />
-              Record ({approvedCount} of {entries.length})
+              {savedInBatch > 0 ? `Retry (${approvedCount})` : `Record (${approvedCount} of ${entries.length})`}
             </Button>
           </div>
           {!isOnline && (
