@@ -113,9 +113,21 @@ export interface SyncQueueItem {
   lastAttemptAt: number | null;
 }
 
-export interface CloudOcrResult {
-  name_hi: string;
-  devanagari_integer: string;
-  tally_count: number;
-  confidence: number;
+/** Mirrors src/server/modules/slips/slips.types.ts. */
+export interface CloudSlipRow {
+  name: string;
+  whole: string;
+  tally: string;
+}
+
+export interface CloudSlipResult {
+  rows: CloudSlipRow[];
+  model: string;
+  latencyMs: number;
+}
+
+export interface CloudOcrStatus {
+  configured: boolean;
+  provider: 'groq';
+  model: string;
 }

@@ -105,7 +105,7 @@ export interface OcrRowResult {
   parsed: ParsedSlipRow;
 }
 
-const TALLY_RUN_RE = /[|।१]{1,}\s*$/;
+const TALLY_RUN_RE = /[|।॥१]{1,}\s*$/;
 const WHOLE_NUMBER_RE = /[०-९0-9]+\s*$/;
 
 /**
@@ -136,48 +136,57 @@ export function splitSlipLine(rawText: string): { name: string; whole: string; t
   return { name: remainder, whole, tally };
 }
 
+function toRowResult(line: string, confidence: number): OcrRowResult {
+  const { name, whole, tally } = splitSlipLine(line);
+  return {
+    rawText: line,
+    rawName: name,
+    rawWhole: whole,
+    rawTally: tally,
+    confidence,
+    parsed: parseSlipRow(whole, tally),
+  };
+}
+
 /** Runs OCR on one cropped row image and deterministically parses the result. */
 export async function recognizeSlipRow(image: Blob): Promise<OcrRowResult> {
   const worker = await getWorker();
   const { data } = await worker.recognize(image);
-
-  const { name, whole, tally } = splitSlipLine(data.text);
-  const parsed = parseSlipRow(whole, tally);
-
-  return {
-    rawText: data.text,
-    rawName: name,
-    rawWhole: whole,
-    rawTally: tally,
-    confidence: data.confidence,
-    parsed,
-  };
+  return toRowResult(data.text.trim(), data.confidence);
 }
 
-/** Splits a full-slip OCR text block into one result per non-blank line. */
-export async function recognizeSlipImage(image: Blob): Promise<OcrRowResult[]> {
+export interface OcrPageResult {
+  rows: OcrRowResult[];
+  fullText: string;
+  pageConfidence: number;
+}
+
+/**
+ * OCRs a full slip into one result per non-blank line. Each row carries its
+ * own line confidence (not the page average), so one smudged row gets
+ * flagged without dragging every other row down with it.
+ */
+export async function recognizeSlipPage(image: Blob): Promise<OcrPageResult> {
   return measureAsync('ocr_duration', async () => {
     const worker = await getWorker();
-    const { data } = await worker.recognize(image);
+    const { data } = await worker.recognize(image, {}, { text: true, blocks: true });
 
-    const lines = data.text
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const lines = (data.blocks ?? []).flatMap((block) => block.paragraphs.flatMap((p) => p.lines));
+    const rawLines =
+      lines.length > 0
+        ? lines.map((line) => ({ text: line.text.trim(), confidence: line.confidence }))
+        : data.text.split('\n').map((text) => ({ text: text.trim(), confidence: data.confidence }));
 
-    return lines.map((line) => {
-      const { name, whole, tally } = splitSlipLine(line);
-      const parsed = parseSlipRow(whole, tally);
-      return {
-        rawText: line,
-        rawName: name,
-        rawWhole: whole,
-        rawTally: tally,
-        confidence: data.confidence,
-        parsed,
-      };
-    });
+    return {
+      rows: rawLines.filter((line) => line.text).map((line) => toRowResult(line.text, line.confidence)),
+      fullText: data.text,
+      pageConfidence: data.confidence,
+    };
   });
+}
+
+export async function recognizeSlipImage(image: Blob): Promise<OcrRowResult[]> {
+  return (await recognizeSlipPage(image)).rows;
 }
 
 export async function terminateOcrWorker(): Promise<void> {

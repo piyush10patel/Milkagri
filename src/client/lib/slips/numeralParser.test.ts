@@ -83,6 +83,11 @@ describe('parseTallyMarks', () => {
     }
   });
 
+  it('treats Devanagari double danda (॥) as two tally strokes', () => {
+    expect(parseTallyMarks('॥')).toEqual({ count: 2, normalized: '||', flags: [] });
+    expect(parseTallyMarks('॥|')).toEqual({ count: 3, normalized: '|||', flags: [] });
+  });
+
   it('treats Devanagari danda (।) as a tally stroke, not an error', () => {
     expect(parseTallyMarks('।')).toEqual({ count: 1, normalized: '|', flags: [] });
     expect(parseTallyMarks('।।')).toEqual({ count: 2, normalized: '||', flags: [] });

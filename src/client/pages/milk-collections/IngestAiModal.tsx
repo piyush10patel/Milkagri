@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
 import { Camera, ImagePlus, Send, CheckCheck, AlertTriangle, Check } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
@@ -301,6 +302,13 @@ export function IngestAiModal({ villageId, villageName, farmers, date, onClose, 
               </Button>
             )}
           </div>
+
+          <p className="text-xs text-neutral-500">
+            Slips reading badly?{' '}
+            <Link to="/slips/ocr-preview" className="font-medium text-primary-700 underline">
+              Compare OCR engines in OCR Preview
+            </Link>
+          </p>
         </div>
       )}
 

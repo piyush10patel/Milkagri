@@ -40,6 +40,7 @@ import {
   Warehouse,
   FileText,
   ScanLine,
+  ScanSearch,
 } from 'lucide-react';
 
 interface NavItem {
@@ -64,6 +65,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Milk Summary', to: '/orders/summary', permission: 'milk_summary', icon: <BarChart3 className="h-4 w-4" /> },
   { label: 'Milk Collection', to: '/milk-collections', permission: 'milk_collection', requiresAgentAssignment: 'collection', icon: <Milk className="h-4 w-4" /> },
   { label: 'Collection Routes', to: '/milk-collections/routes', permission: 'milk_collection', icon: <Navigation className="h-4 w-4" /> },
+  { label: 'OCR Preview', to: '/slips/ocr-preview', permission: 'milk_collection', requiresAgentAssignment: 'collection', icon: <ScanSearch className="h-4 w-4" /> },
   { label: 'Deliveries', to: '/deliveries', permission: 'deliveries', requiresAgentAssignment: 'delivery', icon: <Truck className="h-4 w-4" /> },
   { label: 'Routes', to: '/routes', permission: 'routes', icon: <MapPin className="h-4 w-4" /> },
   { label: 'Live GPS', to: '/tracking/live-gps', permission: 'live_gps', icon: <Navigation className="h-4 w-4" /> },

@@ -57,6 +57,8 @@ export interface TallyResult {
  * Handles two well-known OCR false positives in this column specifically:
  *  - `।` (U+0964 DEVANAGARI DANDA) is visually near-identical to `|` and is
  *    frequently substituted for it by OCR engines reading tally strokes.
+ *  - `॥` (U+0965 DOUBLE DANDA) is what OCR reads for two adjacent strokes,
+ *    so it counts as two.
  *  - `१` (Devanagari digit 1) is sometimes misread for a single stroke when
  *    the mark is written close to vertical. Because this column never
  *    contains a numeral (the whole number lives in its own column), any
@@ -73,7 +75,7 @@ export function parseTallyMarks(raw: string): TallyResult {
   }
 
   const withoutWhitespace = trimmed.replace(/\s+/g, '');
-  const normalized = withoutWhitespace.replace(/[।१]/g, '|');
+  const normalized = withoutWhitespace.replace(/॥/g, '||').replace(/[।१]/g, '|');
 
   const flags: AnomalyFlag[] = [];
   const strokeMatches = normalized.match(/\|/g) ?? [];

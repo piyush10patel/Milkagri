@@ -7,7 +7,9 @@ import * as controller from './slips.controller.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB — a cropped slip row, not the whole-page original
+  // Groq caps base64 image payloads at 4MB; base64 inflates by ~33%. The
+  // client sends a cropped, resized JPEG, normally well under 1MB.
+  limits: { fileSize: 3 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     cb(null, file.mimetype.startsWith('image/'));
   },
@@ -20,12 +22,10 @@ router.use(authenticate);
 // Same gating as the manual milk-collection entry form — delivery agents
 // recording collections from slips need this regardless of their
 // milk_collection permission grant.
-router.post(
-  '/enhance',
-  authorizeRoleOrPermission('delivery_agent', 'milk_collection'),
-  csrfProtection,
-  upload.single('image'),
-  controller.enhance,
-);
+const canUseSlipOcr = authorizeRoleOrPermission('delivery_agent', 'milk_collection');
+
+router.get('/cloud-status', canUseSlipOcr, controller.status);
+
+router.post('/analyze', canUseSlipOcr, csrfProtection, upload.single('image'), controller.analyze);
 
 export default router;
