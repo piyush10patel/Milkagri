@@ -21,6 +21,25 @@ export type PermissionName = typeof PERMISSION_NAMES[number];
 
 export const MANAGEABLE_ROLES = ['admin', 'billing_staff', 'delivery_agent', 'read_only'] as const;
 
+/**
+ * The only permissions a field agent (delivery_agent) account can ever hold.
+ * Which field pages each agent sees is decided by their job roles
+ * (delivery / collection / pickup); office pages such as products,
+ * subscriptions, orders, routes, payments and the pickup admin pages are
+ * never theirs, whatever the permission matrix says. Older databases had
+ * some of these granted to field agents, which leaked office pages to them.
+ */
+export const FIELD_AGENT_PERMISSIONS: ReadonlySet<string> = new Set([
+  'deliveries',
+  'route_map',
+  'notifications',
+  'agent_collections_dashboard',
+]);
+
+export function isAllowedForRole(role: string, permission: string): boolean {
+  return role !== 'delivery_agent' || FIELD_AGENT_PERMISSIONS.has(permission);
+}
+
 // ---------------------------------------------------------------------------
 // Permission matrix interface
 // ---------------------------------------------------------------------------

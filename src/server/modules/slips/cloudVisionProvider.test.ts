@@ -120,9 +120,14 @@ describe('buildPrompt', () => {
 
   it('tells the model the slips use Hindi numerals and that १ is not 9', () => {
     const prompt = buildPrompt([]);
-    expect(prompt).toContain('१ = 1');
-    expect(prompt).toContain('ALWAYS १ (one) — never nine');
-    expect(prompt).toContain('४ (four), never eight');
+    expect(prompt).toContain('१ (1)');
+    expect(prompt).toContain('That shape is ALWAYS १ — never nine');
+    // The confusions reported from real slips: ४ read as 8, ७ as 8, ८ as 2.
+    expect(prompt).toContain('The English-8 shape is ४ (4). Write ४, not ८.');
+    expect(prompt).toContain('If you see a curl, it is ७.');
+    expect(prompt).toContain('If there is a bottom stroke, it is २.');
+    expect(prompt).toContain('write "?" in its place instead of guessing');
+    expect(prompt).toContain('That shape is ALWAYS ४ (four)');
     expect(prompt).toContain('Never output English digits');
   });
 

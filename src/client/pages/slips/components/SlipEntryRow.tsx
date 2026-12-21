@@ -12,7 +12,7 @@ import type { AnomalyFlag, FarmerRosterEntry, QuarterTally, SlipEntry } from '@/
 const FLAG_LABELS: Record<AnomalyFlag, string> = {
   tally_overflow: 'More than 3 tally marks',
   ambiguous_tally_chars: 'Unclear tally marks',
-  non_numeric_whole: 'Unreadable number',
+  non_numeric_whole: 'AI was unsure of a digit — check the slip',
   low_confidence: 'Low OCR confidence',
   unmatched_farmer: 'No farmer matched',
   duplicate_farmer_in_batch: 'Duplicate farmer on this slip',

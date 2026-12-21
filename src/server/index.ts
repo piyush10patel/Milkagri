@@ -437,9 +437,12 @@ if (process.env.NODE_ENV !== 'test') {
 
   // Ensure critical permissions exist for existing databases
   import('./modules/permissions/permissions.service.js')
-    .then(({ setPermission }) =>
+    .then(({ setPermission, revokeOfficePermissionsFromFieldAgents }) =>
       Promise.all([
         setPermission('admin', 'users', true),
+        revokeOfficePermissionsFromFieldAgents().then((count) => {
+          if (count > 0) console.log(`Removed ${count} office permission(s) from field agents.`);
+        }),
       ]).catch((err) => console.error('Failed to sync permissions:', err)),
     );
 

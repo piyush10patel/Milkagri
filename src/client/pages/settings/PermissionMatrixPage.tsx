@@ -14,6 +14,9 @@ type PermissionMatrix = { [role: string]: { [permission: string]: boolean } };
 
 const ROLES = ['super_admin', 'admin', 'billing_staff', 'delivery_agent', 'read_only'] as const;
 
+// Mirrors FIELD_AGENT_PERMISSIONS on the server.
+const FIELD_AGENT_PERMISSIONS = new Set(['deliveries', 'route_map', 'notifications', 'agent_collections_dashboard']);
+
 const ROLE_LABELS: Record<string, string> = {
   super_admin: 'Super Admin',
   admin: 'Admin',
@@ -161,6 +164,8 @@ export default function PermissionMatrixPage() {
                 </td>
                 {ROLES.map((role) => {
                   const isSuperAdmin = role === 'super_admin';
+                  // Field agents only ever get their job pages (server-enforced).
+                  const notForFieldAgents = role === 'delivery_agent' && !FIELD_AGENT_PERMISSIONS.has(perm);
                   const granted = isSuperAdmin
                     ? true
                     : matrix?.[role]?.[perm] ?? false;
@@ -170,9 +175,10 @@ export default function PermissionMatrixPage() {
                       <input
                         type="checkbox"
                         checked={granted}
-                        disabled={isSuperAdmin}
+                        disabled={isSuperAdmin || notForFieldAgents}
+                        title={notForFieldAgents ? 'Field agents see only the pages for their jobs' : undefined}
                         onChange={() => {
-                          if (!isSuperAdmin) handleToggle(role, perm, granted);
+                          if (!isSuperAdmin && !notForFieldAgents) handleToggle(role, perm, granted);
                         }}
                         aria-label={`${PERMISSION_LABELS[perm]} for ${ROLE_LABELS[role]}`}
                         className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"

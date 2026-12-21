@@ -29,14 +29,24 @@ export interface SlipPart {
 
 export const MAX_SLIP_PARTS = 6;
 
-const HINDI_DIGITS_GUIDE = `The quantities on this slip are written in Hindi (Devanagari) digits. Copy each digit exactly as written, as a Devanagari digit:
-  ० = 0, a small circle.
-  १ = 1. Its hand-written shape looks like an English "9" or a "?" without the dot. On this slip that shape is ALWAYS १ (one) — never nine.
-  २ = 2, like an English "2" with a curl at the bottom.
-  ३ = 3, like an English "3" with an extra tail at the bottom.
-  ४ = 4. Its shape looks like an English "8" (often open at the top). On this slip that shape is ४ (four), never eight.
-  ५ = 5, ६ = 6, ७ = 7, ८ = 8, ९ = 9. ९ (nine) has a loop with a tail that curls back to the left — it is NOT the plain "9"-like shape, which is १.
-- Never output English digits for this slip. Write the Devanagari digit you see.`;
+const HINDI_DIGITS_GUIDE = `The quantities on this slip are written in Hindi (Devanagari) digits. Copy each digit exactly as written, as a Devanagari digit. Decide every digit from its SHAPE using this table — never from what the shape means in English digits:
+  ० (0): a small circle.
+  १ (1): looks like an English "9" or a "?" without the dot. That shape is ALWAYS १ — never nine.
+  २ (2): looks like an English "2" — a curve on top and a stroke along the bottom, often with a small curl at the bottom-left.
+  ३ (3): like an English "3" with an extra tail at the bottom.
+  ४ (4): looks like an English "8" (two loops, often open at the top). That shape is ALWAYS ४ (four). Never write ८ for it.
+  ५ (5), ६ (6): write them as you see them.
+  ७ (7): a "v" or tick shape whose left arm ends in a small curl or hook at the top.
+  ८ (8): one open, angled stroke like "<" or a "c" — no loop, no curl, no flat bottom stroke. It looks NOTHING like an English "8".
+  ९ (9): a loop with a tail that curls back to the left — not the plain "9" shape, which is १.
+
+The digits most often confused on these slips — check each one before writing it:
+  - The English-8 shape is ४ (4). Write ४, not ८.
+  - ७ (7) has a curl or hook; ८ (8) is a bare open angle. If you see a curl, it is ७.
+  - २ (2) has a flat or curling bottom stroke; ८ (8) has none. If there is a bottom stroke, it is २.
+  - The English-9 shape is १ (1); ९ (9) has its tail curling back to the left.
+- Never output English digits for this slip. Write the Devanagari digit you see.
+- If you truly cannot tell which digit it is, write "?" in its place instead of guessing. A person will check that row.`;
 
 const ENGLISH_DIGITS_GUIDE = `The quantities on this slip are written in English digits (0-9). Copy them exactly as written.`;
 

@@ -1,7 +1,10 @@
 import { prisma } from '../../index.js';
+import { ValidationError } from '../../lib/errors.js';
 import {
   PERMISSION_NAMES,
   MANAGEABLE_ROLES,
+  FIELD_AGENT_PERMISSIONS,
+  isAllowedForRole,
   type PermissionName,
   type PermissionMatrix,
 } from './permissions.types.js';
@@ -58,9 +61,10 @@ async function loadRolePermissions(role: string): Promise<Map<string, boolean>> 
     permMap.set(name, false);
   }
 
-  // Overlay DB records
+  // Overlay DB records. A field agent never gets an office permission,
+  // even if an old row in the table says so.
   for (const rec of records) {
-    permMap.set(rec.permission, rec.granted);
+    permMap.set(rec.permission, rec.granted && isAllowedForRole(role, rec.permission));
   }
 
   cache.set(role, { permissions: permMap, loadedAt: Date.now() });
@@ -101,6 +105,11 @@ export async function setPermission(
   permission: string,
   granted: boolean,
 ): Promise<void> {
+  if (granted && !isAllowedForRole(role, permission)) {
+    throw new ValidationError(
+      "Field agents only see the pages for their jobs (delivery, milk collection, pickup). To give someone office pages, change their account type on the Users page.",
+    );
+  }
   await prisma.rolePermission.upsert({
     where: {
       role_permission: {
@@ -170,4 +179,17 @@ export async function getPermissionMatrix(): Promise<PermissionMatrix> {
   }
 
   return matrix;
+}
+
+/**
+ * Clears office permissions that older databases granted to field agents,
+ * so the permission matrix shows what actually applies. Runs at startup.
+ */
+export async function revokeOfficePermissionsFromFieldAgents(): Promise<number> {
+  const result = await prisma.rolePermission.updateMany({
+    where: { role: 'delivery_agent', granted: true, permission: { notIn: [...FIELD_AGENT_PERMISSIONS] } },
+    data: { granted: false },
+  });
+  if (result.count > 0) invalidateCache();
+  return result.count;
 }
